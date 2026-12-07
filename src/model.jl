@@ -65,6 +65,8 @@ Base.@kwdef struct Overrides
     args::Vector{String} = String[]
     env::Dict{String,String} = Dict{String,String}()
     jetls_config::String = ""
+    "The time limit of the unit's analysis in seconds, 0 for none, or `nothing` for the sweep's `timeout`."
+    timeout::Union{Nothing,Float64} = nothing
 end
 
 """

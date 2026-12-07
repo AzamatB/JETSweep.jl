@@ -958,13 +958,14 @@ end
                                                  String[], String[], 0.0, "")
         # An extension's orphans load in its context and module, with its run-time settings.
         context = JETSweep.Context(package, package, false, Dict("Trigger" => string(Base.UUID(1))))
-        settings = JETSweep.Overrides(; setup=["setup.jl"], args=["--fast"], env=Dict("MODE" => "x"))
+        settings = JETSweep.Overrides(; setup=["setup.jl"], args=["--fast"], env=Dict("MODE" => "x"), timeout=3600.0)
         unit = JETSweep.Unit("extension-unit", :extension, entry, context, [entry, inactive, part], "", "PkgExt",
                              settings, String[])
         orphan = only(JETSweep._followups(unit, analyzed(entry), sweep, Set([entry])))
         @test (orphan.kind, orphan.entry, orphan.expected, orphan.context) == (:orphan, inactive, [inactive, part], context)
         @test orphan.extension == "PkgExt"
         @test (orphan.overrides.setup, orphan.overrides.args, orphan.overrides.env) == (String[], ["--fast"], Dict("MODE" => "x"))
+        @test orphan.overrides.timeout === 3600.0
         @test isempty(JETSweep._followups(unit, analyzed(entry), sweep, Set([entry, inactive, part])))
         failed = JETSweep.UnitResult("unit", :failed, JETSweep.Finding[], String[], ["load error"], String[], 0.0, "")
         @test isempty(JETSweep._followups(unit, failed, sweep, Set([entry])))
@@ -981,12 +982,73 @@ end
         @test isempty(JETSweep._followups(scoped_unit, analyzed(scoped), scoped_sweep, Set([scoped])))
 
         tests = JETSweep.Context(package, package, true, Dict{String,String}())
-        overrides = JETSweep.Overrides(; args=["--quick"])
+        overrides = JETSweep.Overrides(; args=["--quick"], timeout=0.0)
         unit = JETSweep.Unit("test-unit", :test, test, tests, [test, helper, leaf], "", "", overrides, String[])
         followup = only(JETSweep._followups(unit, analyzed(test), sweep, Set([test])))
         # The unreached helper covers the leaf it includes, in the same context, after the driver.
         @test (followup.kind, followup.entry, followup.expected) == (:test, helper, [helper, leaf])
         @test (followup.context, followup.driver, followup.overrides.args) == (tests, test, ["--quick"])
+        @test followup.overrides.timeout === 0.0
+    end
+end
+
+@testitem "A unit's own time limit replaces the sweep's, and the plan and the report give it" setup=[Execution] begin
+    own(timeout) = JETSweep.Unit("script-own", :script, "/root/own.jl", execution_context("own"), ["/root/own.jl"], "", "",
+                                 JETSweep.Overrides(; timeout), String[])
+    options = SweepOptions(; timeout=1800.0)
+    @test JETSweep._limit(execution_script("plain"), options) === 1800.0
+    @test JETSweep._limit(own(3600.0), options) === 3600.0
+    @test JETSweep._limit(own(60.0), options) === 60.0
+    # 0 is none, as the unit's own limit or as the sweep's.
+    @test JETSweep._limit(own(0.0), options) === 0.0
+    @test JETSweep._limit(own(60.0), SweepOptions(; timeout=0.0)) === 60.0
+    mktempdir() do output
+        units = [execution_script("plain"), own(3600.0)]
+        JETSweep.write_plan(joinpath(output, "plan.toml"), units, "/root")
+        planned = Dict(unit["id"] => unit for unit in TOML.parsefile(joinpath(output, "plan.toml"))["units"])
+        @test !haskey(planned["script-plain"], "timeout")
+        @test planned["script-own"]["timeout"] === 3600.0
+        results = [execution_incomplete("plain", :timeout, ["time limit of 1800.0 s exceeded"]),
+                   execution_incomplete("own", :timeout, ["time limit of 3600.0 s exceeded"])]
+        terminal, summary = execution_report(output, units, results)
+        reported = Dict(result["unit"] => result for result in TOML.parsefile(joinpath(output, "report.toml"))["results"])
+        @test !haskey(reported["script-plain"], "timeout")
+        @test reported["script-own"]["timeout"] === 3600.0
+        # The summary names the limit each unit exceeded; the terminal groups them by cause.
+        @test occursin("timeout     plain.jl\n    time limit of 1800.0 s exceeded\n", summary)
+        @test occursin("timeout     own.jl\n    time limit of 3600.0 s exceeded\n", summary)
+        @test occursin("\n    2  timeout     time limit exceeded\n", terminal)
+    end
+end
+
+@testitem "An analysis runs within its unit's own time limit, else the sweep's" setup=[Execution, Analyzer] begin
+    mktempdir() do directory
+        root = mkpath(joinpath(realpath(directory), "root"))
+        execution_touch(joinpath(root, "run.jl"), "value() = 1\n")
+        config = joinpath(root, ".JETSweep.toml")
+        context = JETSweep.Context("", "", false, Dict{String,String}())
+        environment = JETSweep.prepare(context, joinpath(directory, "environment"); instantiate=false)
+        @test JETSweep.ready(environment)
+        inventory = discover(root)
+        syntax = JETSweep.source_syntax(inventory)
+        # The script's unit, planned with a configuration that gives it the time limit `own`, or none,
+        # and analyzed in a sweep whose time limit is `limit`.
+        function analyzed(own, limit)
+            write(config, own === nothing ? "" : "[[context]]\nmatch = \"run.jl\"\ntimeout = $own\n")
+            unit = only(plan(inventory, JETSweep.read_config(root); syntax))
+            @test unit.context == context
+            sweep = JETSweep._Sweep(inventory, mktempdir(directory), SweepOptions(; timeout=limit), syntax,
+                                    Dict{String,JETSweep.Unit}(), Dict{String,Vector{String}}(),
+                                    Dict{Tuple{String,Vector{Symbol}},Vector{String}}())
+            return JETSweep._analyze(unit, environment, sweep, nothing)
+        end
+        # A worker takes more than a second to load the analyzer alone.
+        result = analyzed(nothing, 1.0)
+        @test (result.status, result.reasons) == (:timeout, ["time limit of 1.0 s exceeded"])
+        result = analyzed(600, 1.0)
+        @test (result.status, result.reasons) == (:clean, String[])
+        result = analyzed(1, 600.0)
+        @test (result.status, result.reasons) == (:timeout, ["time limit of 1.0 s exceeded"])
     end
 end
 

@@ -441,10 +441,12 @@ end
             args = ["--fast", "two words"]
             env = { MODE = "analysis" }
             jetls_config = "tools/jetls.toml"
+            timeout = 3600
 
             [[context]]
             match = "**/*.jl"
             project = "tools/env/Project.toml"
+            timeout = 2.5
 
             [[context]]
             match = "tools/*.jl"
@@ -460,14 +462,20 @@ end
         @test rule.args == ["--fast", "two words"]
         @test rule.env == Dict("MODE" => "analysis")
         @test rule.jetls_config == jetls
-        @test rule.keys == Set(["match", "project", "setup", "args", "env", "jetls_config"])
+        @test rule.timeout === 3600.0
+        @test rule.keys == Set(["match", "project", "setup", "args", "env", "jetls_config", "timeout"])
         @test config.contexts[2].project == joinpath(root, "tools/env")
         @test planning_overrides(config.contexts[2]) == PLANNING_NONE
-        @test config.contexts[2].keys == Set(["match", "project"])
+        @test config.contexts[2].timeout === 2.5
+        @test config.contexts[2].keys == Set(["match", "project", "timeout"])
+        @test !("timeout" in config.contexts[3].keys)
         @test config.contexts[3].project == joinpath(root, "tools/env")
         write(default, "[[context]]\nmatch = \"tools/check.jl\"\nproject = \"\"\n")
         @test only(JETSweep.read_config(root).contexts).project == ""
         @test only(JETSweep.read_config(root).contexts).keys == Set(["match", "project"])
+        # A time limit of 0 is none.
+        write(default, "[[context]]\nmatch = \"tools/check.jl\"\ntimeout = 0\n")
+        @test only(JETSweep.read_config(root).contexts).timeout === 0.0
 
         relocated = planning_file(root, "settings/sweep.toml",
                                   "[[context]]\nmatch = \"tools/check.jl\"\nsetup = [\"local.jl\"]\n")
@@ -499,6 +507,8 @@ end
             rule * "jetls_config = \"tools/absent.toml\"" =>
                 "JETLS configuration does not exist: $(joinpath(root, "tools/absent.toml"))",
             rule * "jetls_config = 1" => "`jetls_config` must be a path",
+            (rule * "timeout = $value" => "`timeout` must be a finite, nonnegative number of seconds"
+             for value in ("-1", "-0.5", "inf", "nan", "\"3600\"", "true", "[3600]", "1979-05-27"))...,
         ]
         for (content, message) in invalid
             write(default, content * "\n")
@@ -532,6 +542,7 @@ end
             args = ["--fast"]
             env = { MODE = "analysis" }
             jetls_config = "tools/jetls.toml"
+            timeout = 3600
 
             [[context]]
             match = "Pkg/test/**"
@@ -541,6 +552,7 @@ end
             [[context]]
             match = "Pkg/ext/*.jl"
             project = "tools/env"
+            timeout = 0
             """)
         planning_file(root, "vendor/skipped.jl")
         inventory, units = planning_plan(root)
@@ -549,16 +561,21 @@ end
         configured = planning_unit(units, check)
         @test configured.context == planning_context(environment, "")
         @test planning_overrides(configured.overrides) == ([setup], ["--fast"], Dict("MODE" => "analysis"), jetls)
+        @test configured.overrides.timeout === 3600.0
         # A test given an environment of its own runs there alone, as a script outside its package's tests.
         test_unit = planning_unit(units, test_file)
         @test (test_unit.kind, test_unit.driver) == (:script, "")
         @test test_unit.context == planning_context(environment, "")
         @test test_unit.overrides.args == ["--test"]
+        @test test_unit.overrides.timeout === nothing
         @test test_unit.id == JETSweep._unit_id(:script, test_file, root)
         @test planning_unit(units, extension).context ==
               planning_context(environment, package, false, Dict("Dates" => PLANNING_DATES))
+        # A time limit applies to package and extension analyses too; 0 is none.
+        @test planning_unit(units, extension).overrides.timeout === 0.0
         for file in (setup, other, loose, entry)
             @test planning_overrides(planning_unit(units, file).overrides) == PLANNING_NONE
+            @test planning_unit(units, file).overrides.timeout === nothing
         end
         @test planning_unit(units, other).context == planning_context("", "")
         @test planning_unit(units, entry).context == planning_context(package, package)
@@ -578,18 +595,28 @@ end
         @test planning_unit(units, loose).overrides.args == ["--all"]
         @test planning_unit(units, check).overrides.args == String[]
         # Tables matching the same unit combine: each key a later table sets overrides it.
+        second = planning_file(root, "second.jl")
         planning_file(root, ".JETSweep.toml", """
             [[context]]
             match = "*.jl"
             args = ["--all"]
             env = { A = "1", B = "1" }
+            timeout = 120
             [[context]]
             match = "*.jl"
             env = { B = "2" }
+            [[context]]
+            match = "loose.jl"
+            timeout = 60
             """)
-        unit = planning_unit(last(planning_plan(root)), loose)
+        _, units = planning_plan(root)
+        unit = planning_unit(units, loose)
         @test unit.overrides.args == ["--all"]
         @test unit.overrides.env == Dict("A" => "1", "B" => "2")
+        # The later table's smaller limit wins: a later table overrides, not the largest limit.
+        @test unit.overrides.timeout === 60.0
+        @test planning_unit(units, second).overrides.timeout === 120.0
+        @test planning_unit(units, check).overrides.timeout === nothing
     end
 end
 
@@ -609,16 +636,19 @@ end
             match = "Pkg/**"
             setup = ["setup.jl"]
             args = ["--fast"]
+            timeout = 3600
             """)
         inventory, units = planning_plan(root)
         for file in (driver, script)
             @test planning_overrides(planning_unit(units, file).overrides) == ([setup], ["--fast"], Dict{String,String}(), "")
+            @test planning_unit(units, file).overrides.timeout === 3600.0
             @test isempty(planning_unit(units, file).notes)
         end
         for (file, kind) in ((entry, :package), (extension, :extension), (orphan, :orphan))
             unit = planning_unit(units, file)
             @test unit.kind === kind
             @test planning_overrides(unit.overrides) == (String[], ["--fast"], Dict{String,String}(), "")
+            @test unit.overrides.timeout === 3600.0
             @test unit.notes == ["$config: setup does not apply to $kind analysis, which loads the package itself"]
         end
         planning_invariants(inventory, units)

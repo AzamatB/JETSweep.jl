@@ -316,7 +316,8 @@ function _configure(units::Vector{Unit}, config::Config, root::String)
             notes = loaded && !isempty(rule.setup) ? sort!(union(unit.notes, [ignored])) : unit.notes
             overrides = Overrides(loaded ? current.setup : set("setup", rule.setup, current.setup),
                                   set("args", rule.args, current.args), merge(current.env, rule.env),
-                                  set("jetls_config", rule.jetls_config, current.jetls_config))
+                                  set("jetls_config", rule.jetls_config, current.jetls_config),
+                                  set("timeout", rule.timeout, current.timeout))
             units[i] = Unit(id, kind, unit.entry, context, unit.expected, driver, unit.extension, overrides, notes)
         end
     end

@@ -7,7 +7,8 @@ const HELP = """
       --jobs N            Analyses run in parallel (default: CPU threads), at most one per CPU
                           thread and per 3 GiB of free memory
       --threads N         Threads for package and extension analyses (default: 4)
-      --timeout SECONDS   Time limit for each analysis or environment; 0 disables (default: 1800)
+      --timeout SECONDS   Time limit for each analysis or environment; 0 disables (default: 1800).
+                          A [[context]] timeout replaces it for the analyses the table matches
       --gpus auto|none|LIST
                           GPUs (indices or UUIDs) assigned round-robin through CUDA_VISIBLE_DEVICES
                           (default: auto)

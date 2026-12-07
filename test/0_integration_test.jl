@@ -20,6 +20,9 @@
         @async @testset "sweep of a workspace with packages, extensions, tests and scripts" begin
             mktempdir() do directory
                 root = integration_copy(directory)
+                # A time limit of the package's own, which the orphans its loading leaves out inherit; below
+                # the item's timeout, as the sweep's is.
+                write(joinpath(root, ".JETSweep.toml"), "[[context]]\nmatch = \"Witness/src/Witness.jl\"\ntimeout = 850\n")
                 sources = Dict(path => read(path) for path in readdir(root; join=true) if isfile(path))
                 result = integration_sweep(root, joinpath(directory, "report"))
                 file(relative) = realpath(joinpath(root, relative))
@@ -77,6 +80,10 @@
                 @test report["exit_code"] == 1
                 @test length(report["findings"]) == length(found)
                 @test isempty(report["unanalyzed"])
+                limited = filter(r -> haskey(r, "timeout"), report["results"])
+                @test sort!([relpath(r["entry"], root) for r in limited]) ==
+                      ["Witness/src/Witness.jl", "Witness/src/disconnected.jl", "Witness/src/inactive.jl"]
+                @test all(r -> r["timeout"] === 850.0, limited)
                 @test occursin("Witness/src/nested.jl:4:5: hint [toplevel/abstract-field]",
                                read(joinpath(result.output, "summary.txt"), String))
                 @test isfile(joinpath(result.output, "plan.toml")) && isfile(joinpath(result.output, "inventory.toml"))
