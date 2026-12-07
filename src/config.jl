@@ -9,6 +9,8 @@ struct ContextRule
     args::Vector{String}
     env::Dict{String,String}
     jetls_config::String
+    "Seconds, 0 for none; like the other settings, it applies only where `keys` holds it."
+    timeout::Float64
 end
 
 "Settings from a `.JETSweep.toml`: extra exclusions and per-unit context overrides."
@@ -43,7 +45,9 @@ file's directory when `root` is in it, else to `root`: `exclude` patterns follow
 rules there, and each `match` is a glob a unit's entry path must match whole. `project` is the
 environment a test or script runs in, alone; package, extension and orphan analyses load their
 package in it. `setup` applies to tests and scripts, not to package, extension and orphan
-analyses, which load the package itself. When several
+analyses, which load the package itself. `timeout` is the time limit of the analysis, in
+seconds and 0 for none, in place of the sweep's `timeout`; an environment, which units of
+other limits can share, is still prepared within the sweep's. When several
 `[[context]]` tables match a unit, each key a later table sets overrides it, except `env`,
 whose variables merge.
 
@@ -57,6 +61,7 @@ setup = ["tools/setup.jl"]      # files included before the entry
 args = ["--fast"]               # ARGS during analysis
 env = { MODE = "analysis" }     # environment variables during analysis
 jetls_config = "tools/.JETLSConfig.toml"
+timeout = 3600                  # seconds the analysis may take, 0 for none
 ```
 """
 function read_config(root::AbstractString, file::AbstractString="")
@@ -76,7 +81,7 @@ function read_config(root::AbstractString, file::AbstractString="")
     tables isa Vector && all(table -> table isa AbstractDict, tables) ||
         throw(ArgumentError("$config_file: `context` must be an array of tables, [[context]]"))
     contexts = map(tables) do table
-        extra = setdiff(keys(table), ("match", "project", "setup", "args", "env", "jetls_config"))
+        extra = setdiff(keys(table), ("match", "project", "setup", "args", "env", "jetls_config", "timeout"))
         isempty(extra) || throw(ArgumentError("$config_file: unknown [[context]] keys $(join(sort!(collect(extra)), ", "))"))
         match = get(table, "match", nothing)
         match isa String || throw(ArgumentError("$config_file: each [[context]] needs a `match` glob"))
@@ -102,8 +107,13 @@ function read_config(root::AbstractString, file::AbstractString="")
             jetls_config = _absolute(base, jetls_config)
             isfile(jetls_config) || throw(ArgumentError("$config_file: JETLS configuration does not exist: $jetls_config"))
         end
+        # TOML reads `inf` and `nan` as numbers, and a Bool is a Real in Julia.
+        timeout = get(table, "timeout", 0)
+        timeout isa Real && !(timeout isa Bool) && isfinite(timeout) && timeout >= 0 ||
+            throw(ArgumentError("$config_file: `timeout` must be a finite, nonnegative number of seconds"))
         ContextRule(match, _glob(match), Set{String}(keys(table)), project, setup,
-                    _strings(get(table, "args", String[]), "args", config_file), Dict{String,String}(env), jetls_config)
+                    _strings(get(table, "args", String[]), "args", config_file), Dict{String,String}(env), jetls_config,
+                    Float64(timeout))
     end
     return Config(config_file, directory, exclude, contexts)
 end

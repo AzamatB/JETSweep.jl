@@ -397,6 +397,13 @@ end
 _notes(unit::Unit, environment::Environment) =
     isempty(environment.message) ? copy(unit.notes) : [unit.notes; "environment: " * environment.message]
 
+"""
+The time limit of a unit's analysis, in seconds, 0 for none: its own, from a `[[context]]`
+table, else the sweep's. An environment, which units of other limits can share, is prepared
+within the sweep's.
+"""
+_limit(unit::Unit, options::SweepOptions) = something(unit.overrides.timeout, options.timeout)
+
 function _analyze(unit::Unit, environment::Environment, sweep::_Sweep, gpu::Union{Nothing,String})
     if !ready(environment)
         # The unit never runs; what preparation logged, if anything, tells why.
@@ -433,8 +440,9 @@ function _analyze(unit::Unit, environment::Environment, sweep::_Sweep, gpu::Unio
     threads = unit.kind in (:package, :extension) ? sweep.options.threads : 1
     command = julia_command(joinpath(_SCRIPTS, "analyze.jl"), [request, result]; project=environment.dir,
         threads, compile=false, env=gpu === nothing ? Dict{String,String}() : Dict("CUDA_VISIBLE_DEVICES" => gpu))
-    process = run_worker(Cmd(command; dir=dirname(unit.entry)), log, sweep.options.timeout)
-    process.timed_out && return failure(:timeout, "time limit of $(sweep.options.timeout) s exceeded")
+    limit = _limit(unit, sweep.options)
+    process = run_worker(Cmd(command; dir=dirname(unit.entry)), log, limit)
+    process.timed_out && return failure(:timeout, "time limit of $limit s exceeded")
     isfile(result) || return failure(:failed, "worker exited with code $(process.code) without a result" *
                                      something(_worker_error(log, process.code), ""))
     data = TOML.parsefile(result)
@@ -474,7 +482,8 @@ function _followups(unit::Unit, result::UnitResult, sweep::_Sweep, planned::Set{
     root = sweep.inventory.root
     groups = _entries(missed, sweep.syntax)
     if unit.kind in (:package, :extension, :orphan)
-        overrides = Overrides(; args=unit.overrides.args, env=unit.overrides.env, jetls_config=unit.overrides.jetls_config)
+        overrides = Overrides(; args=unit.overrides.args, env=unit.overrides.env, jetls_config=unit.overrides.jetls_config,
+                              timeout=unit.overrides.timeout)
         return [Unit(_unit_id(:orphan, entry, root, unit.extension), :orphan, entry, unit.context, expected, "",
                      unit.extension, overrides, ["not included when its package loaded"]) for (entry, expected) in groups]
     end

@@ -47,7 +47,7 @@ jetsweep --exclude vendor --exclude '**/generated/*.jl' DIRECTORY
 | --- | --- |
 | `--jobs N` | Analyses run in parallel (default: the CPU threads), but at most one per CPU thread and per 3 GiB of free memory. |
 | `--threads N` | Threads for package and extension analyses, whose signature analysis is parallel (default 4). Other analyses run single-threaded. |
-| `--timeout SECONDS` | Time limit per analysis or environment, 0 for none (default 1800). JETLS's own limit on evaluating each top-level statement, which counts compilation and so grows with load, is 300 s instead of its editor default of 10 s, unless `.JETLSConfig.toml` sets `full_analysis.concretization_timeout`. |
+| `--timeout SECONDS` | Time limit per analysis or environment, 0 for none (default 1800); a `[[context]]` table's `timeout` replaces it for the analyses the table matches. JETLS's own limit on evaluating each top-level statement, which counts compilation and so grows with load, is 300 s instead of its editor default of 10 s, unless `.JETLSConfig.toml` sets `full_analysis.concretization_timeout`. |
 | `--gpus auto\|none\|LIST` | GPUs assigned round-robin through `CUDA_VISIBLE_DEVICES` (default `auto`: the visible devices). |
 | `--output DIRECTORY` | Report directory, new or empty (default `DIRECTORY/.jetsweep/TIMESTAMP`, or `TIMESTAMP-2` and so on if another sweep has it). |
 | `--config FILE` | Configuration file (default `DIRECTORY/.JETSweep.toml`, if present). A workspace's configuration applies to a sweep of one of its directories as to the whole workspace, whose packages that sweep's code still finds. |
@@ -289,7 +289,10 @@ package's tests; `project = ""` names none, as for an environment that a prepara
 so the unit gets the packages it imports. A package, extension or orphan analysis loads its
 package in the environment. `setup` files are included before the entry of a test or script;
 package, extension and orphan analyses load the package itself, so their units do not apply
-`setup`, and note so.
+`setup`, and note so. `timeout` gives the analysis of each unit the table matches a time
+limit of its own, in seconds and 0 for none, in place of `--timeout` (for an analysis known to
+take longer); the plan and the report give it. The environment the unit is analyzed in is still
+prepared within `--timeout`, since units of other limits can share it.
 When several tables match a unit, each key a later table sets overrides earlier ones, except
 `env`, whose variables merge. Follow-up units inherit the context and settings of the unit
 they follow.
@@ -304,17 +307,18 @@ setup = ["tools/setup.jl"]      # files included before the entry
 args = ["--fast"]               # ARGS during analysis, which runs in the entry's directory
 env = { MODE = "analysis" }     # environment variables during analysis
 jetls_config = "tools/.JETLSConfig.toml"
+timeout = 3600                  # seconds the analysis may take, 0 for none
 ```
 
 ## Reports
 
 The report directory contains `report.toml` (every unit's status, reasons, notes, timing and
-log, the plan's notes, and the deduplicated diagnostics), `summary.txt` (the diagnostics as
-`file:line:column` with messages, the plan's notes, every incomplete unit with its reasons,
-notes and log, and the files no complete analysis covered), the inventory (with the packages
-it leaves out but keeps available, by tier) and plan, each
-unit's and environment's request, result and log, and the `CACHEDIR.TAG` that keeps sweeps
-and backups out of it. A unit whose
+log, and its own time limit where a `[[context]]` table gives it one, the plan's notes, and
+the deduplicated diagnostics), `summary.txt` (the diagnostics as `file:line:column` with
+messages, the plan's notes, every incomplete unit with its reasons, notes and log, and the
+files no complete analysis covered), the inventory (with the packages it leaves out but keeps
+available, by tier) and plan, each unit's and environment's request, result and log, and the
+`CACHEDIR.TAG` that keeps sweeps and backups out of it. A unit whose
 environment is unavailable never runs; its log is the environment's, if preparation logged
 anything. The terminal summary groups incomplete units by cause.
 Lines and columns count from 1, columns in UTF-16 code units as LSP positions do; a

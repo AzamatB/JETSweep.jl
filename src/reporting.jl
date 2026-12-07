@@ -20,14 +20,18 @@ function write_inventory(file::String, inventory::Inventory)
         "excluded" => inventory.excluded, "issues" => inventory.issues))
 end
 
+"`data` with the unit's own time limit, if a `[[context]]` table gives it one (TOML has no `nothing`)."
+_with_limit(data::Dict{String,Any}, unit::Unit) =
+    unit.overrides.timeout === nothing ? data : (data["timeout"] = unit.overrides.timeout; data)
+
 function _unit_dict(unit::Unit)
-    return Dict("id" => unit.id, "kind" => String(unit.kind), "entry" => unit.entry,
+    return _with_limit(Dict{String,Any}("id" => unit.id, "kind" => String(unit.kind), "entry" => unit.entry,
         "expected" => unit.expected, "driver" => unit.driver, "extension" => unit.extension,
         "context" => Dict("project" => unit.context.project, "owner" => unit.context.owner,
                           "test" => unit.context.test, "triggers" => unit.context.triggers,
                           "imports" => unit.context.imports),
         "setup" => unit.overrides.setup, "args" => unit.overrides.args, "env" => unit.overrides.env,
-        "jetls_config" => unit.overrides.jetls_config, "notes" => unit.notes)
+        "jetls_config" => unit.overrides.jetls_config, "notes" => unit.notes), unit)
 end
 
 write_plan(file::String, units::Vector{Unit}, root::String, notes::Vector{String}=String[]) =
@@ -84,9 +88,11 @@ function write_report(result::SweepResult; io::IO=stderr)
         "files" => length(result.inventory.sources), "units" => length(result.units), "statuses" => statuses,
         "discovery_issues" => result.inventory.issues, "notes" => result.notes, "changed_during_run" => result.changed,
         "unanalyzed" => unanalyzed,
-        "results" => [Dict("unit" => r.unit, "kind" => String(byid[r.unit].kind), "entry" => byid[r.unit].entry,
-                           "status" => String(r.status), "seconds" => r.seconds, "findings" => length(r.findings),
-                           "reasons" => r.reasons, "notes" => r.notes, "log" => r.log) for r in result.results],
+        "results" => [_with_limit(Dict{String,Any}("unit" => r.unit, "kind" => String(byid[r.unit].kind),
+                                                   "entry" => byid[r.unit].entry, "status" => String(r.status),
+                                                   "seconds" => r.seconds, "findings" => length(r.findings),
+                                                   "reasons" => r.reasons, "notes" => r.notes, "log" => r.log),
+                                  byid[r.unit]) for r in result.results],
         "findings" => [Dict("file" => f.file, "line" => f.line, "column" => f.column, "end_line" => f.end_line,
                             "end_column" => f.end_column, "severity" => _severity(f.severity),
                             "code" => f.code, "message" => f.message) for f in findings]))
