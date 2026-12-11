@@ -13,6 +13,9 @@ const LS = Base.require(JETLS, :JETLSCore)
 const CC = LS.JET.CC
 const JS = LS.JS
 
+# Every analyzer looks up its constant-propagation results by method instance (cache_index.jl says why).
+include("cache_index.jl")
+
 canonical(path::AbstractString) = ispath(path) ? realpath(path) : abspath(path)
 
 # JET outlines a test expression into a thunk when it defines an anonymous function in a

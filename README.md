@@ -259,6 +259,10 @@ on average. Whatever `--jobs` asks, a process uses at most one slot per CPU thre
 (`Sys.CPU_THREADS`) and per 3 GiB of free memory (`Sys.free_memory()`, taken when it has no
 slot in use), and the sweeps it runs side by side share them. Workers run with Julia's
 default code generation flags, so they share the package images of ordinary sessions.
+A worker looks up the results of constant propagation in an analysis's local inference cache
+by method instance (`scripts/cache_index.jl`), finding what inference's own scan of the whole
+cache finds: JET propagates constants into every call that has any, so a large analysis holds
+10^5 results and more, and with that scan alone its time grows with the square of their number.
 Analysis is static, but it loads packages and runs their initialization, macros and
 generated functions, and the code JETLS evaluates to analyze scripts: use JETSweep only on
 code you trust.
