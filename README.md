@@ -15,12 +15,9 @@ code and so on — and says plainly which analyses could not complete, and why.
 
 ## Install
 
-JETSweep requires Julia 1.13.4 or later. It uses JETLS 2026.11.23, pinned to that release's commit
+JETSweep requires Julia 1.13.4 or later. It uses JETLS 2026.12.9, pinned to that release's commit
 because the analysis entry points it drives are internal to JETLS, and JETLS's Revise-based
-package analysis, which only its development mode enables. JETLS releases leave out the
-Revise that mode loads, so JETSweep adds it. JETSweep's own environment has a Revise 3
-release no older than 3.18.0, the latest of the series JETLS's development branch uses; an
-analyzed project keeps a Revise it locks from that series on, and otherwise gets JETSweep's.
+package analysis, which only its development mode enables, on the Revise JETLS vendors.
 
 ```julia
 using Pkg
@@ -219,7 +216,7 @@ Every unit runs in a fresh worker process. Units with the same dependency contex
 prepared environment: a scratch project in the report directory that combines the
 package's dependencies, its test dependencies (test target or `test/Project.toml`) or
 extension triggers, `[sources]`, workspaces, compat bounds and effective preferences, with
-the analyzer resolved alongside, so that packages both use, such as Revise, have one version.
+the analyzer resolved alongside, so that packages both use have one version.
 Existing manifests seed the resolution, keeping locked versions where they are consistent;
 when they are not, the environment is re-resolved and the units' notes say what changed.
 As in Pkg, a path dependency depends on what its project declares, whatever a manifest
@@ -239,7 +236,8 @@ expects. Modules the tree defines
 that are not packages, as scripts load through `LOAD_PATH`, are not looked up. With
 `--offline`, resolution considers installed versions only. Each environment is then
 precompiled once for all its units; packages that fail to precompile, or that a timeout
-leaves without package images, load from source. Preparations run side by side, but take
+leaves without package images, load from source. The units' notes say when the analyzer failed
+to precompile, since that slows every unit. Preparations run side by side, but take
 turns with each Git clone in the depot, which Pkg makes and fetches into without a lock: a
 preparation locks a clone while Pkg installs a package from it, makes a new clone aside and
 moves it into place once complete, and makes a clone again that another process left
@@ -259,6 +257,10 @@ on average. Whatever `--jobs` asks, a process uses at most one slot per CPU thre
 (`Sys.CPU_THREADS`) and per 3 GiB of free memory (`Sys.free_memory()`, taken when it has no
 slot in use), and the sweeps it runs side by side share them. Workers run with Julia's
 default code generation flags, so they share the package images of ordinary sessions.
+A worker looks up the results of constant propagation in an analysis's local inference cache
+by method instance (`scripts/cache_index.jl`), finding what inference's own scan of the whole
+cache finds: JET propagates constants into every call that has any, so a large analysis holds
+10^5 results and more, and with that scan alone its time grows with the square of their number.
 Analysis is static, but it loads packages and runs their initialization, macros and
 generated functions, and the code JETLS evaluates to analyze scripts: use JETSweep only on
 code you trust.
@@ -364,9 +366,6 @@ The test items of `test/*_test.jl` run on [ReTestItems](https://github.com/Julia
 worker processes; `test_args` names the files whose items run. `Pkg.test` runs them with the
 session's bounds checking, which the suite checks is on.
 
-To move to another JETLS release, set its commit and version in `Project.toml`. Then raise
-Revise's `[compat]` lower bound to the latest release of the series `[compat]` in
-`JETLSCore/Project.toml` allows on JETLS's `master` at that release: the second parent of the
-release branch's merge of `master`, since the release itself declares no Revise. Then delete
+To move to another JETLS release, set its commit and version in `Project.toml`. Then delete
 `Manifest.toml` and instantiate: updating JETLS alone keeps the old versions of the packages
 it vendors. Compare a sweep of a large workspace with one from before the change.

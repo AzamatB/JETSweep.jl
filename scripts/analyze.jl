@@ -13,6 +13,9 @@ const LS = Base.require(JETLS, :JETLSCore)
 const CC = LS.JET.CC
 const JS = LS.JS
 
+# Every analyzer looks up its constant-propagation results by method instance (cache_index.jl says why).
+include("cache_index.jl")
+
 canonical(path::AbstractString) = ispath(path) ? realpath(path) : abspath(path)
 
 # JET outlines a test expression into a thunk when it defines an anonymous function in a
@@ -518,15 +521,17 @@ const SOFT_TREES = Base.IdSet{Any}()
 """
 The statements JETLS lowers in place of the top-level statement `st0` of its syntax tree, if it
 is ReTestItems code the analysis reached: a test setup's module, or a test item's statements.
+A macro call's children are its name and its arguments: JETLS's syntax trees keep no line node
+in them since its 2026-12-09 release.
 """
 function retest_tree(st0::LS.SyntaxTree)
     n = JS.numchildren(st0)
     reached(st) = (canonical(JS.filename(st)), JS.source_line(st)) in REACHED
     if LS.is_macrocall_st0(st0, "@testsetup", "ReTestItems.@testsetup")
-        n == 3 && JS.head(st0[3]) === :module && reached(st0[3]) && return [st0[3]]
+        n == 2 && JS.head(st0[2]) === :module && reached(st0[2]) && return [st0[2]]
     elseif LS.is_macrocall_st0(st0, "@testitem", "ReTestItems.@testitem")
         body = st0[n]
-        if n >= 4 && LS.is_string_literal(st0[3]) && JS.head(body) === :block && reached(st0)
+        if n >= 3 && LS.is_string_literal(st0[2]) && JS.head(body) === :block && reached(st0)
             statements = [body[i] for i in 1:JS.numchildren(body)]
             union!(SOFT_TREES, statements)
             return statements
@@ -560,7 +565,7 @@ Core.eval(LS, quote
                     push!(sl, stblk[i])
                 end
             elseif is_doc0_any(st0) && !is_unsplittable_doc0(st0)
-                for i = JS.numchildren(st0):-1:3 # reversed since we use `pop!`
+                for i = JS.numchildren(st0):-1:2 # reversed since we use `pop!`; past the macro name
                     push!(sl, st0[i])
                 end
             elseif (code = $retest_tree(st0)) !== nothing
@@ -637,17 +642,21 @@ end
 # JET lowers each top-level statement after the line node of its first line. An outlined
 # function starts there too, so that what is reported in it has its location: its loop
 # header or `let` bindings where they stand, and its body where that is. A test item's
-# statements, which a function does not hold, are lowered in soft scope.
+# statements, which a function does not hold, are lowered in soft scope. `st`, the syntax
+# that JuliaLowering would lower in place of `xblk`, is the statement as written, so it is
+# not lowered once `xblk` is changed.
 Core.eval(LS.Interpreter, quote
-    function JET.lower_with_err_handling(interp::LSInterpreter, node::JS.SyntaxNode, xblk::Expr)
+    function JET.lower_with_err_handling(interp::LSInterpreter, node::JS.SyntaxNode, xblk::Expr, st)
         body = $outlined_body(last(xblk.args))
         if body !== nothing
             first(xblk.args) isa LineNumberNode && pushfirst!(body.args, first(xblk.args))
+            st = nothing
         elseif node in $SOFT
             xblk.args[end] = $softscope(xblk.args[end])
+            st = nothing
         end
         interp.current_node[] = node
-        @invoke JET.lower_with_err_handling(interp::JET.ConcreteInterpreter, node::JS.SyntaxNode, xblk::Expr)
+        @invoke JET.lower_with_err_handling(interp::JET.ConcreteInterpreter, node::JS.SyntaxNode, xblk::Expr, st::Any)
     end
 end)
 
@@ -1125,8 +1134,8 @@ end
 while interpreting top-level code, which its package analysis loads instead.
 """
 function abstract_fields(target::Module, files::Vector{String})
-    trees = Dict(file => LS.JS.parseall(LS.JS.SyntaxNode, read(file, String); filename=file, ignore_errors=true)
-                 for file in files)
+    trees = [(file, LS.JS.parseall(LS.JS.SyntaxNode, read(file, String); filename=file, ignore_errors=true))
+             for file in sort(files)]
     reports = LS.ToplevelWarningReport[]
     for mod in modules(target), name in names(mod; all=true)
         isdefined(mod, name) || continue
@@ -1135,17 +1144,40 @@ function abstract_fields(target::Module, files::Vector{String})
         type = Base.unwrap_unionall(value)
         type isa DataType && isstructtype(type) && parentmodule(type) === mod && nameof(type) === name &&
             !LS.is_closure_type(type) || continue
+        sites = Set((canonical(String(m.file)), Int(m.line)) for m in methods(value))
         for (fname, ftype) in zip(fieldnames(type), type.types)
             LS.is_abstract_fieldtype(ftype) || continue
-            for (file, tree) in trees
-                field = LS.try_extract_field_line(tree, name, fname)
-                field === nothing && continue
-                push!(reports, LS.AbstractFieldReport(file, field, value, fname, ftype))
-                break
-            end
+            found = field_definition(trees, name, fname, sites)
+            found === nothing || push!(reports, LS.AbstractFieldReport(found..., value, fname, ftype))
         end
     end
     return reports
+end
+
+"""
+The file and the node of the field `fname` of a struct named `name` in `trees`: of the one that
+holds one of `sites`, the files and lines of its constructors' methods, since modules may each
+define a struct of that name, else of the first.
+"""
+function field_definition(trees, name::Symbol, fname::Symbol, sites)
+    first_found = nothing
+    for (file, tree) in trees, node in struct_nodes!(JS.SyntaxNode[], tree)
+        field = LS.try_extract_field_line(node, name, fname)
+        field === nothing && continue
+        first_found === nothing && (first_found = (file, field))
+        lines = JS.source_line(node):JS.source_line(JS.sourcefile(node), JS.last_byte(node))
+        any(((path, line),) -> path == file && line in lines, sites) && return (file, field)
+    end
+    return first_found
+end
+
+"The struct definitions in `node`."
+function struct_nodes!(found::Vector{JS.SyntaxNode}, node::JS.SyntaxNode)
+    JS.kind(node) === JS.K"struct" && return push!(found, node)
+    for i in 1:JS.numchildren(node)
+        struct_nodes!(found, node[i])
+    end
+    return found
 end
 
 """

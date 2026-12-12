@@ -42,7 +42,7 @@ const SELECTED = isempty(ARGS) ? filter(endswith("_test.jl"), readdir(@__DIR__))
 # (setup = [Analyzer]) wait until both have finished, when this process makes the file ANALYZER_READY. A failed
 # precompile costs only time: the workers then compile what they need themselves.
 const ANALYZER_READY = joinpath(mktempdir(), "analyzer-ready")
-if any(in(SELECTED), ("0_integration_test.jl", "preparation_test.jl", "sweep_test.jl"))
+if any(in(SELECTED), ("0_integration_test.jl", "cache_index_test.jl", "preparation_test.jl", "sweep_test.jl"))
     let environment = JETSweep.prepare(JETSweep.Context("", "", false, Dict{String,String}()), mktempdir())
         JETSweep.ready(environment) || error("cannot prepare an analysis environment: ", environment.message)
         julia = joinpath(Sys.BINDIR, Base.julia_exename())

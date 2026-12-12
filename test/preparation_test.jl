@@ -105,8 +105,7 @@ end
         project = _environments_project(environment)
         jetls, runner, core, revise = _environments_tool.(("JETLS", "TestRunner", "JETLSCore", "Revise"))
         @test project["deps"] == Dict("PlainParent" => parent_uuid, "PlainHelper" => helper_uuid,
-                                      "JETLS" => string(jetls.uuid), "TestRunner" => string(runner.uuid),
-                                      "Revise" => string(revise.uuid))
+                                      "JETLS" => string(jetls.uuid), "TestRunner" => string(runner.uuid))
         @test project["extras"] == Dict("JETLSCore" => string(core.uuid))
         @test project["sources"]["PlainParent"] == Dict("path" => parent)
         @test project["sources"]["PlainHelper"] == Dict("path" => helper)
@@ -116,11 +115,11 @@ end
         @test _environments_path(environment, parent_uuid) == parent
         @test _environments_path(environment, helper_uuid) == helper
         @test _environments_manifest(environment)[jetls.uuid].tree_hash == jetls.tree_hash
-        # JETLS releases leave Revise out of JETLSCore's dependencies; preparation supplies it,
-        # of the analyzer's series.
+        # JETLS releases leave Revise out of JETLSCore's dependencies; preparation supplies the one JETLS
+        # vendors, which JET loads too.
         @test _environments_manifest(environment)[core.uuid].deps["Revise"] == revise.uuid
         @test _environments_manifest(environment)[revise.uuid].tree_hash == revise.tree_hash
-        @test project["compat"]["Revise"] == "=$(revise.version)"
+        @test !haskey(get(project, "compat", Dict()), "Revise")
         @test !haskey(project["sources"], "Revise")
         @test _environments_preferences(environment) ==
               Dict("JETLSCore" => Dict("JETLS_DEV_MODE" => true), "PlainParent" => Dict("backend" => "cpu"))
@@ -258,7 +257,7 @@ end
             "sources" => Dict("ScriptHelper" => Dict("path" => "../../ScriptHelper"))))
         environment = _environments_prepare(_environments_context(scripts, ""), joinpath(envs, "script"))
         @test environment == _environments_ready(joinpath(envs, "script"))
-        @test keys(_environments_project(environment)["deps"]) == Set(["ScriptHelper", "JETLS", "TestRunner", "Revise"])
+        @test keys(_environments_project(environment)["deps"]) == Set(["ScriptHelper", "JETLS", "TestRunner"])
         @test _environments_run(environment, """
             using ScriptHelper
             print(ScriptHelper.value(), ' ', Base.identify_package("ScriptOwner") === nothing)
@@ -267,23 +266,12 @@ end
         # A script outside every project still gets the analyzer.
         standalone = _environments_prepare(_environments_context("", ""), joinpath(envs, "standalone"))
         @test standalone == _environments_ready(joinpath(envs, "standalone"))
-        @test keys(_environments_project(standalone)["deps"]) == Set(["JETLS", "TestRunner", "Revise"])
+        @test keys(_environments_project(standalone)["deps"]) == Set(["JETLS", "TestRunner"])
 
         bare = mkpath(joinpath(root, "bare"))
         failure = _environments_prepare(_environments_context(bare, ""), joinpath(envs, "bare"))
         @test failure.status === :failed
         @test occursin("no Julia project at $bare", failure.message)
-    end
-end
-
-@testitem "a target's Revise must be of the analyzer's series" setup=[Environments, Analyzer] begin
-    _environments_sandbox() do root, envs
-        revise = string(_environments_tool("Revise").uuid)
-        scripts = joinpath(root, "scripts")
-        _environments_write(joinpath(scripts, "Project.toml"),
-                            Dict("deps" => Dict("Revise" => revise), "compat" => Dict("Revise" => "2")))
-        refused = _environments_prepare(_environments_context(scripts, ""), joinpath(envs, "refused"))
-        @test refused.status === :failed && occursin("incompatible compat bounds for Revise", refused.message)
     end
 end
 
@@ -741,7 +729,7 @@ end
             @test environment == _environments_ready(joinpath(envs, name))
             JETSweep.ready(environment) || continue
             compat = Pkg.Types.read_project(joinpath(environment.dir, "Project.toml")).compat
-            @test keys(compat) == Set(["CompatHelper", "julia", "Revise"])
+            @test keys(compat) == Set(["CompatHelper", "julia"])
             @test filter(in(compat["CompatHelper"].val), [inside; outside]) == inside
         end
 
@@ -754,7 +742,7 @@ end
 @testitem "compat and sources on names JETLS vendors privately stay with the target" setup=[Environments, Analyzer] begin
     _environments_sandbox() do root, envs
         preferences_uuid = "21216c6a-2e73-6563-6e65-726566657250"   # registered; JETLS vendors its own
-        locked = Pkg.Types.EnvCache(JETSweep.tool_project()).manifest[UUID(preferences_uuid)].version
+        vendored_preferences = _environments_tool("Preferences")
         function target(name, compat; deps=Dict("Preferences" => preferences_uuid), fields...)
             compat = merge(Dict("julia" => "1.10"), compat)
             return first(_environments_package(root, name; body="using Preferences", deps, compat, fields...))
@@ -763,8 +751,9 @@ end
         deferred = _environments_prepare(_environments_context(deferring), joinpath(envs, "deferred");
                                          instantiate=true)
         @test deferred == _environments_ready(joinpath(envs, "deferred"))
-        @test keys(_environments_project(deferred)["compat"]) == Set(["julia", "Revise"])
-        @test _environments_manifest(deferred)[UUID(preferences_uuid)].version == locked
+        @test keys(_environments_project(deferred)["compat"]) == Set(["julia"])
+        @test _environments_manifest(deferred)[UUID(preferences_uuid)].version in Pkg.Types.semver_spec("1")
+        @test _environments_manifest(deferred)[vendored_preferences.uuid].tree_hash == vendored_preferences.tree_hash
 
         violator = target("ViolatingParent", Dict("Preferences" => "2"))
         violating = _environments_prepare(_environments_context(violator), joinpath(envs, "violating"))
@@ -898,9 +887,9 @@ end
             manifest_file = joinpath(fallback.dir, "Manifest.toml")
             entry = Pkg.Types.read_manifest(manifest_file)[UUID(dependency_uuid)]
             @test entry.version == v"2.0.0"
-            # Re-resolving keeps the analyzer's Revise for a target that locks none.
+            # Re-resolving keeps the analyzer's Revise, the one JETLS vendors.
             revise = _environments_tool("Revise")
-            @test Pkg.Types.read_manifest(manifest_file)[revise.uuid].version == revise.version
+            @test Pkg.Types.read_manifest(manifest_file)[revise.uuid].tree_hash == revise.tree_hash
             # Positive control: the installed build script really would have written the marker.
             installed = something(Pkg.Operations.source_path(manifest_file, entry))
             Base.include(Module(:BuildGuardControl), joinpath(installed, "deps", "build.jl"))

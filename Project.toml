@@ -1,26 +1,24 @@
 name = "JETSweep"
 uuid = "18e08a99-dc2d-4e8e-aade-23241d8adbd6"
-version = "0.7.1"
+version = "0.7.2"
 authors = ["Azamat Berdyshev <aberdysh@gmail.com>"]
 
 [deps]
 JETLS = "a3b70258-0602-4ee2-b5a6-54c2470400db"
 LibGit2 = "76f85450-5226-5b5a-8eaa-529ad045b433"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
 [sources]
-JETLS = {rev = "bfa71ef3b9636cc65256fe6958f5db5ca46efefe", url = "https://github.com/aviatesk/JETLS.jl"}
+JETLS = {rev = "1be817af54b80c9eca4aaf2ca1d336ad0def24bc", url = "https://github.com/aviatesk/JETLS.jl"}
 
 [compat]
 Dates = "1.11.0"
-JETLS = "=2026.11.23"
+JETLS = "=2026.12.9"
 LibGit2 = "1.11.0"
 Pkg = "1.13.0"
 ReTestItems = "1.35.3"
-Revise = "3.18.0"
 SHA = "1.0.0"
 TOML = "1.0.3"
 Test = "1.11.0"

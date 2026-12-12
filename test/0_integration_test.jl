@@ -34,18 +34,23 @@
                     (:test, "Witness/test/independent.jl"), (:script, "scripts/main.jl"),
                     (:script, "scripts/clean.jl"), (:script, "tools/report.jl")])
                 @test all(r -> r.status in (:clean, :findings), result.results)
+                # Workers load the analyzer from its package image.
+                @test !any(r -> any(contains("analyzer failed to precompile"), r.notes), result.results)
                 @test integration_status(result, file("Witness/test/runtests.jl")) === :clean
                 @test integration_status(result, file("scripts/clean.jl")) === :clean
                 findings = JETSweep.unique_findings(result.results)
                 messages = Dict((relpath(f.file, root), f.line, f.code) => f.message for f in findings)
                 found = Set(keys(messages))
+                # JETLS leaves out an `inference/undef-global-var` whose message a `lowering/undef-global-var`
+                # of the file reports.
                 @test found == Set([
                     ("Witness/src/Witness.jl", 6, "inference/method-error"),
+                    # Two structs of one name, each at its own definition.
+                    ("Witness/src/Witness.jl", 11, "toplevel/abstract-field"),
                     ("Witness/src/nested.jl", 1, "inference/method-error"),
                     ("Witness/src/nested.jl", 4, "toplevel/abstract-field"),
                     ("Witness/src/inactive.jl", 1, "inference/method-error"),
                     ("Witness/src/disconnected.jl", 1, "inference/method-error"),
-                    ("Witness/src/disconnected.jl", 2, "inference/undef-global-var"),
                     ("Witness/src/disconnected.jl", 2, "lowering/undef-global-var"),
                     ("Witness/ext/WitnessTestExt.jl", 6, "inference/method-error"),
                     ("Witness/ext/helper.jl", 1, "inference/method-error"),
@@ -54,7 +59,6 @@
                     ("Witness/test/dynamic.jl", 1, "inference/method-error"),
                     ("scripts/main.jl", 3, "inference/method-error"),
                     ("scripts/main.jl", 9, "inference/field-error"),
-                    ("scripts/main.jl", 11, "inference/undef-global-var"),
                     ("scripts/main.jl", 11, "lowering/undef-global-var"),
                     ("scripts/main.jl", 13, "inference/method-error"),
                     ("tools/report.jl", 3, "inference/method-error")])
@@ -62,9 +66,8 @@
                 # without the module they are analyzed in, and without mangling `MyMain`.
                 @test messages["scripts/main.jl", 9, "inference/field-error"] ==
                       "FieldError: type `Point` has no field `y`, available fields: `x`"
-                @test messages["scripts/main.jl", 11, "inference/undef-global-var"] ==
-                      messages["scripts/main.jl", 11, "lowering/undef-global-var"] == "`MyMain.not_defined_in_mymain` is not defined"
-                @test messages["Witness/src/disconnected.jl", 2, "inference/undef-global-var"] ==
+                @test messages["scripts/main.jl", 11, "lowering/undef-global-var"] == "`MyMain.not_defined_in_mymain` is not defined"
+                @test messages["Witness/src/disconnected.jl", 2, "lowering/undef-global-var"] ==
                       "`not_defined_anywhere` is not defined"
                 # Columns count UTF-16 code units, as LSP positions do, and a whole-line diagnostic
                 # ends where its line does.
