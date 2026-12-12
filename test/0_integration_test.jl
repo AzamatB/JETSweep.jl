@@ -45,6 +45,8 @@
                 # of the file reports.
                 @test found == Set([
                     ("Witness/src/Witness.jl", 6, "inference/method-error"),
+                    # Two structs of one name, each at its own definition.
+                    ("Witness/src/Witness.jl", 11, "toplevel/abstract-field"),
                     ("Witness/src/nested.jl", 1, "inference/method-error"),
                     ("Witness/src/nested.jl", 4, "toplevel/abstract-field"),
                     ("Witness/src/inactive.jl", 1, "inference/method-error"),

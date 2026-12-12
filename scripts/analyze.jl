@@ -1134,8 +1134,8 @@ end
 while interpreting top-level code, which its package analysis loads instead.
 """
 function abstract_fields(target::Module, files::Vector{String})
-    trees = Dict(file => LS.JS.parseall(LS.JS.SyntaxNode, read(file, String); filename=file, ignore_errors=true)
-                 for file in files)
+    trees = [(file, LS.JS.parseall(LS.JS.SyntaxNode, read(file, String); filename=file, ignore_errors=true))
+             for file in sort(files)]
     reports = LS.ToplevelWarningReport[]
     for mod in modules(target), name in names(mod; all=true)
         isdefined(mod, name) || continue
@@ -1144,17 +1144,40 @@ function abstract_fields(target::Module, files::Vector{String})
         type = Base.unwrap_unionall(value)
         type isa DataType && isstructtype(type) && parentmodule(type) === mod && nameof(type) === name &&
             !LS.is_closure_type(type) || continue
+        sites = Set((canonical(String(m.file)), Int(m.line)) for m in methods(value))
         for (fname, ftype) in zip(fieldnames(type), type.types)
             LS.is_abstract_fieldtype(ftype) || continue
-            for (file, tree) in trees
-                field = LS.try_extract_field_line(tree, name, fname)
-                field === nothing && continue
-                push!(reports, LS.AbstractFieldReport(file, field, value, fname, ftype))
-                break
-            end
+            found = field_definition(trees, name, fname, sites)
+            found === nothing || push!(reports, LS.AbstractFieldReport(found..., value, fname, ftype))
         end
     end
     return reports
+end
+
+"""
+The file and the node of the field `fname` of a struct named `name` in `trees`: of the one that
+holds one of `sites`, the files and lines of its constructors' methods, since modules may each
+define a struct of that name, else of the first.
+"""
+function field_definition(trees, name::Symbol, fname::Symbol, sites)
+    first_found = nothing
+    for (file, tree) in trees, node in struct_nodes!(JS.SyntaxNode[], tree)
+        field = LS.try_extract_field_line(node, name, fname)
+        field === nothing && continue
+        first_found === nothing && (first_found = (file, field))
+        lines = JS.source_line(node):JS.source_line(JS.sourcefile(node), JS.last_byte(node))
+        any(((path, line),) -> path == file && line in lines, sites) && return (file, field)
+    end
+    return first_found
+end
+
+"The struct definitions in `node`."
+function struct_nodes!(found::Vector{JS.SyntaxNode}, node::JS.SyntaxNode)
+    JS.kind(node) === JS.K"struct" && return push!(found, node)
+    for i in 1:JS.numchildren(node)
+        struct_nodes!(found, node[i])
+    end
+    return found
 end
 
 """
