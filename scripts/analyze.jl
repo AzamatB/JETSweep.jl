@@ -521,15 +521,17 @@ const SOFT_TREES = Base.IdSet{Any}()
 """
 The statements JETLS lowers in place of the top-level statement `st0` of its syntax tree, if it
 is ReTestItems code the analysis reached: a test setup's module, or a test item's statements.
+A macro call's children are its name and its arguments: JETLS's syntax trees keep no line node
+in them since its 2026-12-09 release.
 """
 function retest_tree(st0::LS.SyntaxTree)
     n = JS.numchildren(st0)
     reached(st) = (canonical(JS.filename(st)), JS.source_line(st)) in REACHED
     if LS.is_macrocall_st0(st0, "@testsetup", "ReTestItems.@testsetup")
-        n == 3 && JS.head(st0[3]) === :module && reached(st0[3]) && return [st0[3]]
+        n == 2 && JS.head(st0[2]) === :module && reached(st0[2]) && return [st0[2]]
     elseif LS.is_macrocall_st0(st0, "@testitem", "ReTestItems.@testitem")
         body = st0[n]
-        if n >= 4 && LS.is_string_literal(st0[3]) && JS.head(body) === :block && reached(st0)
+        if n >= 3 && LS.is_string_literal(st0[2]) && JS.head(body) === :block && reached(st0)
             statements = [body[i] for i in 1:JS.numchildren(body)]
             union!(SOFT_TREES, statements)
             return statements
@@ -563,7 +565,7 @@ Core.eval(LS, quote
                     push!(sl, stblk[i])
                 end
             elseif is_doc0_any(st0) && !is_unsplittable_doc0(st0)
-                for i = JS.numchildren(st0):-1:3 # reversed since we use `pop!`
+                for i = JS.numchildren(st0):-1:2 # reversed since we use `pop!`; past the macro name
                     push!(sl, st0[i])
                 end
             elseif (code = $retest_tree(st0)) !== nothing
@@ -640,17 +642,21 @@ end
 # JET lowers each top-level statement after the line node of its first line. An outlined
 # function starts there too, so that what is reported in it has its location: its loop
 # header or `let` bindings where they stand, and its body where that is. A test item's
-# statements, which a function does not hold, are lowered in soft scope.
+# statements, which a function does not hold, are lowered in soft scope. `st`, the syntax
+# that JuliaLowering would lower in place of `xblk`, is the statement as written, so it is
+# not lowered once `xblk` is changed.
 Core.eval(LS.Interpreter, quote
-    function JET.lower_with_err_handling(interp::LSInterpreter, node::JS.SyntaxNode, xblk::Expr)
+    function JET.lower_with_err_handling(interp::LSInterpreter, node::JS.SyntaxNode, xblk::Expr, st)
         body = $outlined_body(last(xblk.args))
         if body !== nothing
             first(xblk.args) isa LineNumberNode && pushfirst!(body.args, first(xblk.args))
+            st = nothing
         elseif node in $SOFT
             xblk.args[end] = $softscope(xblk.args[end])
+            st = nothing
         end
         interp.current_node[] = node
-        @invoke JET.lower_with_err_handling(interp::JET.ConcreteInterpreter, node::JS.SyntaxNode, xblk::Expr)
+        @invoke JET.lower_with_err_handling(interp::JET.ConcreteInterpreter, node::JS.SyntaxNode, xblk::Expr, st::Any)
     end
 end)
 

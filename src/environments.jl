@@ -552,16 +552,18 @@ end
 const _JETLS = UUID("a3b70258-0602-4ee2-b5a6-54c2470400db")
 const _JETLSCORE = UUID("8d6afe4c-923b-5912-b63d-b990009c9e74")
 const _TESTRUNNER = UUID("65a77010-ae58-5cc9-8243-71cff1cf0f92")
-const _REVISE = UUID("295af30f-e4ad-537b-8983-00126c2a3abe")
 
 """
 Make Revise a dependency of JETLSCore, which loads it for its Revise-based package analysis
-(`JETLS_DEV_MODE`). JETLS releases leave Revise out of JETLSCore's dependencies, since they
-never enable that mode themselves, so JETSweep supplies it.
+(`JETLS_DEV_MODE`): the Revise JETLS vendors, which JET loads too. JETLS releases leave Revise
+out of JETLSCore's dependencies, since they never enable that mode themselves, so JETSweep
+supplies it.
 """
 function _supply_revise!(manifest)
-    core = get(manifest, _JETLSCORE, nothing)
-    core === nothing || !haskey(manifest, _REVISE) || (core.deps["Revise"] = _REVISE)
+    core, jetls = get(manifest, _JETLSCORE, nothing), get(manifest, _JETLS, nothing)
+    (core === nothing || jetls === nothing) && return manifest
+    revise = get(jetls.deps, "Revise", nothing)
+    revise === nothing || (core.deps["Revise"] = revise)
     return manifest
 end
 
@@ -599,7 +601,7 @@ pins: when a pull moves JETSweep's JETLS pin, `Pkg.resolve` keeps them where the
 """
 function _require_tool()
     tool = Pkg.Types.EnvCache(tool_project())
-    pending, seen = [_JETLS, _TESTRUNNER, _REVISE], Set{UUID}()
+    pending, seen = [_JETLS, _TESTRUNNER], Set{UUID}()
     installed = true
     while installed && !isempty(pending)
         uuid = pop!(pending)
@@ -623,35 +625,28 @@ end
 
 """
 Add the analyzer to a scratch environment: JETLS with its Revise-based package analysis
-enabled, TestRunner, which JETLS requires as a direct dependency, and Revise, which that
-analysis needs (see `_supply_revise!`). Resolving tool and target together gives packages
-they share one version for both: the target keeps a Revise it locks if it is of the series
-the analyzer uses, whose release JETSweep pins.
+enabled (see `_supply_revise!`), and TestRunner, which JETLS requires as a direct dependency.
+Resolving tool and target together gives packages they share one version for both.
 """
 function _add_tool!(project::Dict, preferences::Dict, manifest)
     tool = Pkg.Types.EnvCache(tool_project())
-    locked = haskey(manifest, _REVISE)
     for (uuid, entry) in tool.manifest
         haskey(manifest, uuid) || (manifest[uuid] = _absolute!(deepcopy(entry), tool.manifest_file))
     end
     mergewith!((a, _) -> a, manifest.registries, deepcopy(tool.manifest.registries))
     sources = get!(project, "sources", Dict{String,Dict{String,String}}())
-    for uuid in (_JETLS, _TESTRUNNER, _REVISE)
+    for uuid in (_JETLS, _TESTRUNNER)
         entry = tool.manifest[uuid]
         name = entry.name::String
         _merge_dep!(project["deps"], name, uuid)
         source = _entry_source(entry, tool.manifest_file)
         source === nothing || haskey(sources, name) || (sources[name] = source)
     end
-    # A target that locks a Revise keeps it within the analyzer's series; others get the
-    # release JETSweep's own environment has, also when the environment is re-resolved.
-    revise = tool.manifest[_REVISE].version::VersionNumber
-    _merge_compat!(get!(project, "compat", Dict{String,String}()), "Revise",
-                   locked ? "$(revise.major).$(revise.minor)" : "=$revise")
     get!(project, "extras", Dict{String,String}())["JETLSCore"] = string(_JETLSCORE)
     preferences["JETLSCore"] = merge(get(preferences, "JETLSCore", Dict{String,Any}()), Dict("JETLS_DEV_MODE" => true))
     # Pkg applies root compat bounds by name, which would also constrain JETLS's privately
-    # vendored namesakes, such as its own JET. Check those bounds after resolution instead.
+    # vendored namesakes, such as its own JET and Revise. Check those bounds after resolution
+    # instead.
     named = merge(project["deps"], get(project, "extras", Dict{String,String}()))
     compat = get(project, "compat", Dict{String,String}())
     deferred = Dict{String,String}()
@@ -772,15 +767,30 @@ end
 
 """
 Precompile the packages of a prepared environment for its workers, and return a note on
-what failed, if anything. Workers load packages without package images from source.
+what failed, if anything. Workers load packages without package images from source. Pkg
+reports failures of the project's own dependencies only, so the analyzer's is checked here.
 """
 function precompile_environment(directory::String)
     try
         env = Pkg.Types.EnvCache(joinpath(directory, "Project.toml"))
         Pkg.precompile(Pkg.Types.Context(; env), Pkg.Types.PackageSpec[]; already_instantiated=true, warn_loaded=false)
-        return ""
+        _analyzer_precompiled(directory) && return ""
+        return "The analyzer failed to precompile and loads from source in every worker."
     catch err
         err isa InterruptException && rethrow()
         return "Some packages failed to precompile and load from source: " * first(split(sprint(showerror, err), '\n'))
+    end
+end
+
+"Whether JETLSCore has a package image its workers can load in the environment at `directory`."
+function _analyzer_precompiled(directory::String)
+    project, path = Base.ACTIVE_PROJECT[], copy(LOAD_PATH)
+    try
+        Base.ACTIVE_PROJECT[] = joinpath(directory, "Project.toml")
+        append!(empty!(LOAD_PATH), ["@", "@stdlib"])
+        return Base.isprecompiled(Base.PkgId(_JETLSCORE, "JETLSCore"))
+    finally
+        Base.ACTIVE_PROJECT[] = project
+        append!(empty!(LOAD_PATH), path)
     end
 end
