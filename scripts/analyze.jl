@@ -589,6 +589,7 @@ Core.eval(LS, quote
             recover_from_macro_errors::Bool = true,
             convert_closures::Bool = false,
             soft_scope::Bool = false,
+            collect_validation_errors::Bool = false,
         )
         soft_scope |= st0 in $SOFT_TREES
         if trim_error_nodes
@@ -604,7 +605,8 @@ Core.eval(LS, quote
             st0 = JL.rebase_layers(st0, context_module)
             JL.expand_forms_1(st0, world, true)
         end
-        return _jl_lower_for_scope_resolution(st0, st1, world; convert_closures, soft_scope)
+        return _jl_lower_for_scope_resolution(st0, st1, world;
+            convert_closures, soft_scope, collect_validation_errors)
     end
 end)
 
