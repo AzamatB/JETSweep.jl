@@ -41,33 +41,32 @@
                 findings = JETSweep.unique_findings(result.results)
                 messages = Dict((relpath(f.file, root), f.line, f.code) => f.message for f in findings)
                 found = Set(keys(messages))
-                # JETLS leaves out an `inference/undef-global-var` whose message a `lowering/undef-global-var`
-                # of the file reports.
+                # JETLS reports an undefined global only once when lowering and inference agree.
                 @test found == Set([
-                    ("Witness/src/Witness.jl", 6, "inference/method-error"),
-                    # Two structs of one name, each at its own definition.
-                    ("Witness/src/Witness.jl", 11, "toplevel/abstract-field"),
-                    ("Witness/src/nested.jl", 1, "inference/method-error"),
-                    ("Witness/src/nested.jl", 4, "toplevel/abstract-field"),
-                    ("Witness/src/inactive.jl", 1, "inference/method-error"),
-                    ("Witness/src/disconnected.jl", 1, "inference/method-error"),
-                    ("Witness/src/disconnected.jl", 2, "lowering/undef-global-var"),
-                    ("Witness/ext/WitnessTestExt.jl", 6, "inference/method-error"),
-                    ("Witness/ext/helper.jl", 1, "inference/method-error"),
+                    ("Witness/src/Witness.jl", 6, "call/no-method"),
+                    # Two structs of one name, each at its own definition. Suppressed opts out.
+                    ("Witness/src/Witness.jl", 11, "definition/abstract-field"),
+                    ("Witness/src/nested.jl", 1, "call/no-method"),
+                    ("Witness/src/nested.jl", 4, "definition/abstract-field"),
+                    ("Witness/src/inactive.jl", 1, "call/no-method"),
+                    ("Witness/src/disconnected.jl", 1, "call/no-method"),
+                    ("Witness/src/disconnected.jl", 2, "binding/undef/global"),
+                    ("Witness/ext/WitnessTestExt.jl", 6, "call/no-method"),
+                    ("Witness/ext/helper.jl", 1, "call/no-method"),
                     # Analyzed in the extension's module, where `extension_failure` is defined.
-                    ("Witness/ext/dormant.jl", 1, "inference/method-error"),
-                    ("Witness/test/dynamic.jl", 1, "inference/method-error"),
-                    ("scripts/main.jl", 3, "inference/method-error"),
-                    ("scripts/main.jl", 9, "inference/field-error"),
-                    ("scripts/main.jl", 11, "lowering/undef-global-var"),
-                    ("scripts/main.jl", 13, "inference/method-error"),
-                    ("tools/report.jl", 3, "inference/method-error")])
+                    ("Witness/ext/dormant.jl", 1, "call/no-method"),
+                    ("Witness/test/dynamic.jl", 1, "call/no-method"),
+                    ("scripts/main.jl", 3, "call/no-method"),
+                    ("scripts/main.jl", 9, "field/read/missing"),
+                    ("scripts/main.jl", 11, "binding/undef/global"),
+                    ("scripts/main.jl", 13, "call/no-method"),
+                    ("tools/report.jl", 3, "call/no-method")])
                 # Messages name what scripts and orphans define as JETLS names what `Main` defines,
                 # without the module they are analyzed in, and without mangling `MyMain`.
-                @test messages["scripts/main.jl", 9, "inference/field-error"] ==
+                @test messages["scripts/main.jl", 9, "field/read/missing"] ==
                       "FieldError: type `Point` has no field `y`, available fields: `x`"
-                @test messages["scripts/main.jl", 11, "lowering/undef-global-var"] == "`MyMain.not_defined_in_mymain` is not defined"
-                @test messages["Witness/src/disconnected.jl", 2, "lowering/undef-global-var"] ==
+                @test messages["scripts/main.jl", 11, "binding/undef/global"] == "`MyMain.not_defined_in_mymain` is not defined"
+                @test messages["Witness/src/disconnected.jl", 2, "binding/undef/global"] ==
                       "`not_defined_anywhere` is not defined"
                 # Columns count UTF-16 code units, as LSP positions do, and a whole-line diagnostic
                 # ends where its line does.
@@ -87,7 +86,7 @@
                 @test sort!([relpath(r["entry"], root) for r in limited]) ==
                       ["Witness/src/Witness.jl", "Witness/src/disconnected.jl", "Witness/src/inactive.jl"]
                 @test all(r -> r["timeout"] === 850.0, limited)
-                @test occursin("Witness/src/nested.jl:4:5: hint [toplevel/abstract-field]",
+                @test occursin("Witness/src/nested.jl:4:5: hint [definition/abstract-field]",
                                read(joinpath(result.output, "summary.txt"), String))
                 @test isfile(joinpath(result.output, "plan.toml")) && isfile(joinpath(result.output, "inventory.toml"))
                 # The tool's own threshold: every finding is a warning or hint here.
@@ -135,10 +134,15 @@
                       "name = rand() > 2 ? \"a\" : \"b\"\ninclude(joinpath(@__DIR__, name * \".jl\"))\nh() = 2\n")
                 write(joinpath(root, "silenced", ".JETLSConfig.toml"), """
                     [[diagnostic.patterns]]
-                    pattern = "toplevel/.*"
+                    pattern = "code-loading/.*"
                     match_by = "code"
                     match_type = "regex"
                     severity = "off"
+                    """)
+                # A comment directive hides the diagnostic before the worker sees it.
+                write(joinpath(root, "directive.jl"), """
+                    using NotAPackageAnywhere # jetls: disable-line=code-loading/error
+                    after_stop() = sin("unreachable")
                     """)
                 # Arguments are not evaluated where analysis does not need them; a selection that
                 # JETLS evaluates to define the closure in its branch is.
@@ -676,8 +680,8 @@
                     severity = "off"
                     $(isempty(path) ? "" : "path = \"$path\"")
                     """
-                write(joinpath(root, "configs", "a", ".JETLSConfig.toml"), switched_off("inference/field-error"))
-                write(joinpath(root, "configs", "b", ".JETLSConfig.toml"), switched_off("inference/method-error", "lib.jl"))
+                write(joinpath(root, "configs", "a", ".JETLSConfig.toml"), switched_off("field/read/missing"))
+                write(joinpath(root, "configs", "b", ".JETLSConfig.toml"), switched_off("call/no-method", "lib.jl"))
                 write(joinpath(root, "configs", "a", "main.jl"), """
                     include(joinpath(@__DIR__, "..", "b", "lib.jl"))
                     struct Point
@@ -728,8 +732,8 @@
                 reasons(name) = only(r.reasons for (u, r) in zip(result.units, result.results) if endswith(u.entry, name))
                 @test status("missing_package.jl") === :incomplete
                 gated = only(r for (u, r) in zip(result.units, result.results) if endswith(u.entry, "gated.jl"))
-                @test any(f -> f.code == "inference/method-error" && f.line == 5, gated.findings)
-                @test !any(f -> occursin("undef-global-var", f.code), gated.findings)
+                @test any(f -> f.code == "call/no-method" && f.line == 5, gated.findings)
+                @test !any(f -> f.code == "binding/undef/global", gated.findings)
                 kwdef = only(r for (u, r) in zip(result.units, result.results) if endswith(u.entry, "kwdef.jl"))
                 @test any(f -> occursin("@ Main ", f.message), kwdef.findings)
                 @test !any(f -> occursin("JETSweepAnalysis", f.message), kwdef.findings)
@@ -739,18 +743,21 @@
                 @test status("unresolved.jl") === :incomplete
                 @test status("Broken/ext/BrokenTestExt.jl") === :failed
                 @test status("Broken/src/Broken.jl") === :clean
-                @test any(reason -> occursin("toplevel/error", reason) && occursin("NotAPackageAnywhere", reason),
+                @test any(reason -> occursin("code-loading/error", reason) && occursin("NotAPackageAnywhere", reason),
                           reasons("missing_package.jl"))
                 @test status("unparsable.jl") === :incomplete
                 @test any(reason -> occursin("syntax/parse-error", reason), reasons("unparsable.jl"))
                 @test status("silenced/stop.jl") === :incomplete
-                @test any(reason -> occursin("silenced/stop.jl:2 [toplevel/", reason), reasons("silenced/stop.jl"))
+                @test any(reason -> occursin("silenced/stop.jl:2 [code-loading/", reason), reasons("silenced/stop.jl"))
                 @test status("arguments.jl") in (:clean, :findings)
                 @test status("selection.jl") === :clean
                 @test status("outlined.jl") === :clean && !isfile(joinpath(root, "ran.marker"))
                 unit(name) = only(r for (u, r) in zip(result.units, result.results) if endswith(u.entry, name))
-                errors(name) = sort!([f.line for f in unit(name).findings if f.code == "inference/method-error"])
-                undefined(name) = [f for f in unit(name).findings if occursin("undef-global-var", f.code)]
+                @test status("directive.jl") === :incomplete
+                @test isempty(unit("directive.jl").findings)
+                @test any(contains("stopped before loading"), reasons("directive.jl"))
+                errors(name) = sort!([f.line for f in unit(name).findings if f.code == "call/no-method"])
+                undefined(name) = [f for f in unit(name).findings if f.code == "binding/undef/global"]
                 @test status("skipping.jl") === :findings &&
                       sort!([basename(f.file) for f in unit("skipping.jl").findings]) == ["skipping_a.txt", "skipping_b.txt"]
                 @test status("jumping.jl") === :findings &&
@@ -767,7 +774,7 @@
                 @test !any(f -> occursin("AbstractBindingState", f.message), unit("constants.jl").findings)
                 @test status("toplevel.jl") === :findings && errors("toplevel.jl") == [9, 16, 19, 30]
                 @test !any(f -> occursin("LIMIT", f.message) || occursin("generated", f.message), unit("toplevel.jl").findings)
-                @test any(f -> f.code == "inference/failing-test" && f.line == 5, unit("failing.jl").findings)
+                @test any(f -> f.code == "test/always-failing" && f.line == 5, unit("failing.jl").findings)
                 @test errors("program.jl") == [4] && isempty(undefined("program.jl"))
                 @test errors("tried.jl") == [6] && isempty(undefined("tried.jl")) && !isfile(joinpath(root, "tried.marker"))
                 @test status("typed.jl") === :findings && errors("typed.jl") == [12, 22, 32] && isempty(undefined("typed.jl"))
@@ -778,16 +785,16 @@
                 @test status("main_check.jl") === :findings
                 @test status("loop.jl") === :findings
                 inside = only(r for (u, r) in zip(result.units, result.results) if endswith(u.entry, "inside.jl"))
-                @test issubset([2, 7, 10, 15], [f.line for f in inside.findings if f.code == "inference/method-error"])
+                @test issubset([2, 7, 10, 15], [f.line for f in inside.findings if f.code == "call/no-method"])
                 # A test that always fails, false or not a `Bool`, is reported in outlined code as at top
                 # level, a `@test_throws` too, but not what its expression throws.
-                @test any(f -> f.code == "inference/failing-test" && f.line == 12, inside.findings)
-                @test any(f -> f.code == "inference/failing-test" && f.line == 20, inside.findings)
-                @test any(f -> f.code == "inference/failing-test" && f.line == 25, inside.findings)
-                @test !any(f -> f.code == "inference/method-error" && f.line == 20, inside.findings)
+                @test any(f -> f.code == "test/always-failing" && f.line == 12, inside.findings)
+                @test any(f -> f.code == "test/always-failing" && f.line == 20, inside.findings)
+                @test any(f -> f.code == "test/always-failing" && f.line == 25, inside.findings)
+                @test !any(f -> f.code == "call/no-method" && f.line == 20, inside.findings)
                 @test status("Preluded/test/wrapped.jl") === :incomplete
                 @test reasons("Preluded/test/wrapped.jl") == reasons("Preluded/test/runtests.jl")
-                @test any(reason -> occursin("Preluded/test/runtests.jl:5 [toplevel/error]", reason),
+                @test any(reason -> occursin("Preluded/test/runtests.jl:5 [code-loading/error]", reason),
                           reasons("Preluded/test/wrapped.jl"))
                 @test status("spawned.jl") === :findings && errors("spawned.jl") == [12] &&
                       !isfile(joinpath(root, "spawned.marker"))
@@ -796,22 +803,22 @@
                 @test all(name -> status("Itemized/test/$name") === :findings,
                           ["items_test.jl", "other_test.jl", "shared_testsetup.jl"])
                 # What `@enum` defines in an item, and a value its `try` block assigns, are defined.
-                @test found("items_test.jl") == [("body.jl", 3, "inference/method-error"),
-                                                 ("fixture.jl", 2, "inference/method-error"),
-                                                 ("items_test.jl", 9, "inference/method-error"),
-                                                 ("items_test.jl", 25, "inference/method-error"),
-                                                 ("items_test.jl", 35, "inference/method-error"),
-                                                 ("shared_testsetup.jl", 2, "lowering/unused-import")]
-                @test only(f.message for f in itemized("shared_testsetup.jl").findings if f.code == "lowering/unused-import") ==
+                @test found("items_test.jl") == [("body.jl", 3, "call/no-method"),
+                                                 ("fixture.jl", 2, "call/no-method"),
+                                                 ("items_test.jl", 9, "call/no-method"),
+                                                 ("items_test.jl", 25, "call/no-method"),
+                                                 ("items_test.jl", 35, "call/no-method"),
+                                                 ("shared_testsetup.jl", 2, "import/unused")]
+                @test only(f.message for f in itemized("shared_testsetup.jl").findings if f.code == "import/unused") ==
                       "Unused import `Fix2`"
                 # The test items of the file that defines a setup are analyzed by its own unit, which alone covers it.
-                @test found("other_test.jl") == [("other_test.jl", 8, "inference/method-error")]
+                @test found("other_test.jl") == [("other_test.jl", 8, "call/no-method")]
                 @test !(realpath(joinpath(root, "Itemized", "test", "other_test.jl")) in itemized("items_test.jl").analyzed)
                 @test !any(u -> occursin("Itemized", u.entry) && basename(u.entry) in ("body.jl", "fixture.jl"), result.units)
                 @test status("Tested/test/triple_test.jl") === :findings
-                @test [(f.line, f.code) for f in unit("Tested/test/triple_test.jl").findings] == [(3, "inference/method-error")]
+                @test [(f.line, f.code) for f in unit("Tested/test/triple_test.jl").findings] == [(3, "call/no-method")]
                 @test sort!([(basename(f.file), f.line, f.code) for f in unit("configs/a/main.jl").findings]) ==
-                      [("lib.jl", 4, "inference/field-error"), ("main.jl", 6, "inference/method-error")]
+                      [("lib.jl", 4, "field/read/missing"), ("main.jl", 6, "call/no-method")]
                 @test errors("finally.jl") == [20] && [f.line for f in undefined("finally.jl")] == [24]
                 @test status("uses_sibling.jl") === :findings
                 sibling = only(r for (u, r) in zip(result.units, result.results) if endswith(u.entry, "uses_sibling.jl"))
@@ -950,7 +957,7 @@
                 result = integration_sweep(joinpath(workspace, "run"), joinpath(directory, "report"))
                 @test only(result.results).status === :findings
                 @test [(relpath(f.file, workspace), f.line, f.code) for f in only(result.results).findings] ==
-                      [(joinpath("lib", "data", "more.jl"), 1, "inference/method-error")]
+                      [(joinpath("lib", "data", "more.jl"), 1, "call/no-method")]
             end
         end
 
