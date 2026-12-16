@@ -133,7 +133,7 @@ const EXECUTION_USER_JETLS = """
     all_files = false
 
     [[diagnostic.patterns]]
-    pattern = "lowering/unused-argument"
+    pattern = "binding/unused/argument"
     match_by = "code"
     match_type = "literal"
     severity = "off"
@@ -687,7 +687,7 @@ end
         @test first(patterns) == ("const C_ = v_", "")
         @test Set(patterns[2:end]) == Set(pure)
         @test data["diagnostic"]["enabled"] === true && data["diagnostic"]["all_files"] === true
-        @test data["diagnostic"]["patterns"] == [Dict("pattern" => "lowering/unused-argument",
+        @test data["diagnostic"]["patterns"] == [Dict("pattern" => "binding/unused/argument",
               "match_by" => "code", "match_type" => "literal", "severity" => "off")]
         @test execution_skips(data) ==
               execution_skip.(["Pkg/src/generated.jl", "Pkg/test/sub/first.jl", "Pkg/test/second.jl"])
@@ -921,7 +921,7 @@ end
 
 @testitem "The summary shows an incomplete unit's notes with its reasons" setup=[Execution] begin
     mktempdir() do output
-        stop = "analysis stopped at /root/report.jl:1 [toplevel/error]: JET could not execute this top-level code: " *
+        stop = "analysis stopped at /root/report.jl:1 [code-loading/error]: JET could not execute this top-level code: " *
                "ArgumentError: Package Humanize not found in current path.\n- Run `import Pkg; Pkg.add(\"Humanize\")`"
         left_out = "environment: Packages imported without being declared that could not be added: Humanize " *
                    "(downloads are disabled, and the installed packages do not satisfy this context)."
@@ -931,7 +931,7 @@ end
         _, summary = execution_report(output, units, results)
         @test occursin("""
             incomplete  report.jl
-                analysis stopped at report.jl:1 [toplevel/error]: JET could not execute this top-level code: \
+                analysis stopped at report.jl:1 [code-loading/error]: JET could not execute this top-level code: \
             ArgumentError: Package Humanize not found in current path.
                 note: $left_out
                 log: /out/units/script-report/log.txt

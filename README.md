@@ -15,7 +15,7 @@ code and so on — and says plainly which analyses could not complete, and why.
 
 ## Install
 
-JETSweep requires Julia 1.13.5 or later. It uses JETLS 2026.12.12, pinned to that release's commit
+JETSweep requires Julia 1.13.5 or later. It uses JETLS 2026.12.16, pinned to that release's commit
 because the analysis entry points it drives are internal to JETLS, and JETLS's Revise-based
 package analysis, which only its development mode enables, on the Revise JETLS vendors.
 
@@ -126,7 +126,7 @@ reported its imports unused.
 
 Script analysis evaluates definitions, imports, includes and the deprecations of bindings,
 as `@deprecate_binding` declares them, but not assignments, so any of these that needs an
-assigned value stops JETLS (`toplevel/missing-concretization`), and other code sees assigned
+assigned value stops JETLS (`code-loading/missing-concretization`), and other code sees assigned
 values only as types.
 JETSweep therefore lets JETLS evaluate the top-level statements of the files a unit loads
 that cannot have side effects: assignments of literals, paths and pure functions of names
@@ -275,6 +275,11 @@ such as concretization patterns, of the one nearest at or above its entry, or wi
 so it sets `full_analysis.auto_instantiate = "never"`; it keeps diagnostics enabled for all
 files, and defaults `full_analysis.concretization_timeout` as `--timeout` describes.
 
+Reports use [JETLS's current diagnostic codes](https://github.com/aviatesk/JETLS.jl/releases/tag/2026-12-16).
+When upgrading from JETSweep 0.7.3, review patterns that match codes. For example,
+`inference/method-error` now covers three codes, `call/no-method`, `call/ambiguous-method`
+and `call/keyword/unsupported`.
+
 An optional `.JETSweep.toml` at the root adds exclusions and context for units that need it,
 such as scripts that expect arguments or a different environment. `project`, `setup` and
 `jetls_config` are paths relative to the configuration file. Its globs are relative to its
@@ -336,11 +341,11 @@ defines, without the module JETSweep analyzes them in.
 | 130 | Interrupted. |
 
 An analysis is complete when JETLS stopped at no top-level error, parse error included, and
-logged no error of its own; turning a stop's diagnostic off in `.JETLSConfig.toml` hides the
-diagnostic, not the stop. Files a complete analysis did not reach are noted and get
-follow-up units. Diagnostics cover the analyzed code in its prepared environment; like any
-static analysis they do not prove every possible specialization type-stable, and analyzing
-a test file does not run its tests.
+logged no error of its own. Suppressing a stop's diagnostic in `.JETLSConfig.toml` or with
+a `# jetls:` directive still leaves the analysis incomplete. Files a complete analysis did
+not reach are noted and get follow-up units. Diagnostics cover the analyzed code in its
+prepared environment. Static analysis cannot prove every possible specialization type-stable,
+and analyzing a test file does not run its tests.
 
 ## Julia API
 

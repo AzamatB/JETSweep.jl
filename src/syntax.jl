@@ -387,7 +387,7 @@ end
 #
 # Script analysis evaluates definitions, imports, includes and the deprecations of bindings,
 # as `@deprecate_binding` declares them, but not assignments, so any of these that needs an
-# assigned value stops it (`toplevel/missing-concretization`), and other code sees assigned
+# assigned value stops it (`code-loading/missing-concretization`), and other code sees assigned
 # values only as types.
 # JETSweep lets JETLS evaluate the top-level statements that cannot have side effects:
 # assignments of values built from literals, paths and pure functions of names already

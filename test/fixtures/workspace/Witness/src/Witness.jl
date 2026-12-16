@@ -12,6 +12,10 @@ struct Loose
 end
 end
 
+struct Suppressed
+    value # jetls: disable-line=definition/abstract-field
+end
+
 include("nested.jl")
 
 if false

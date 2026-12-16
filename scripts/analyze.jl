@@ -1024,8 +1024,8 @@ LS.advance_server_world!()
 
 # Codes after which JETLS analyzes no further code of the unit. JET stops at any parse
 # error, which JETLS reports only as a syntax diagnostic.
-const STOPS = ("toplevel/error", "toplevel/missing-concretization", "toplevel/concretization-timeout",
-               "toplevel/analysis-stopped", "syntax/parse-error")
+const STOPS = (LS.CODE_LOADING_ERROR_CODE, LS.CODE_LOADING_MISSING_CONCRETIZATION_CODE,
+               LS.CODE_LOADING_CONCRETIZATION_TIMEOUT_CODE, LS.CODE_LOADING_STOPPED_CODE, LS.SYNTAX_PARSE_ERROR_CODE)
 
 """
 Collects error-level log records. The analyzer's errors signal analysis problems it does not
@@ -1132,7 +1132,7 @@ function modules(target::Module, found=Module[target])
 end
 
 """
-`toplevel/abstract-field` reports for the structs of a loaded package. JETLS reports these
+`definition/abstract-field` reports for the structs of a loaded package. JETLS reports these
 while interpreting top-level code, which its package analysis loads instead.
 """
 function abstract_fields(target::Module, files::Vector{String})
@@ -1210,7 +1210,7 @@ function findings(uri2diagnostics, generated::String, encoding)
         text = isfile(file) ? read(file) : UInt8[]
         starts = LS.build_line_starts(text)
         for diagnostic in diagnostics
-            diagnostic.code == "toplevel/analysis-skipped" && continue
+            diagnostic.code == LS.CODE_LOADING_SKIPPED_CODE && continue
             (; start) = diagnostic.range
             stop = range_end(text, starts, encoding, start, diagnostic.range.var"end")
             push!(rows, Dict{String,Any}("file" => file,
@@ -1325,7 +1325,13 @@ function analyze(request, log::ErrorLog)
         diagnostics = LS.get_full_diagnostics(server)
         if target !== nothing
             reports = Base.invokelatest(abstract_fields, target, files)
-            LS.toplevel_warning_reports_to_diagnostics!(diagnostics, reports, server, LS.JET.PostProcessor())
+            if !isempty(reports)
+                LS.toplevel_warning_reports_to_diagnostics!(diagnostics, reports, server, LS.JET.PostProcessor())
+                # The package analysis applied comment directives before we added these fields.
+                lookup = uri -> @something(LS.get_saved_file_info(server.state, uri),
+                                          LS.get_unsynced_file_info!(server.state, uri), Some(nothing))
+                LS.apply_diagnostic_directives!(diagnostics, lookup)
+            end
         end
         progress = LS.ProgressContext(LS.PROGRESS_NONE, stderr)
         LS.run_per_file_diagnostics!(diagnostics, uris, server, request["root"], progress; skip_analysis=false)
@@ -1340,6 +1346,11 @@ function analyze(request, log::ErrorLog)
             canonical(file) == generated && ((file, line) = something(original(generated, line), (file, line)))
             push!(reasons, "analysis stopped at $file:$line [$code]: " *
                 first(split(LS.get_raw_message(diagnostic), '\n')))
+        end
+        # JETLS applies comment directives before it returns diagnostics. A directive can
+        # hide the only stop. Only script analysis records whether it loaded the whole unit.
+        if target === nothing && !info.complete && isempty(reasons)
+            push!(reasons, "JETLS stopped before loading the whole unit (no stop diagnostic available)")
         end
         for (uri, list) in diagnostics
             file = LS.uri2filepath(uri)
