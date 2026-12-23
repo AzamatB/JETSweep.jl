@@ -44,15 +44,23 @@
                 # JETLS reports an undefined global only once when lowering and inference agree.
                 @test found == Set([
                     ("Witness/src/Witness.jl", 6, "call/no-method"),
-                    # Two structs of one name, each at its own definition. Suppressed opts out.
+                    # The unused globals are local to each package or extension analysis.
+                    # The directive on Suppressed opts out only of the abstract field diagnostic.
+                    ("Witness/src/Witness.jl", 6, "binding/unused/global"),
+                    ("Witness/src/Witness.jl", 10, "binding/unused/global"),
                     ("Witness/src/Witness.jl", 11, "definition/abstract-field"),
+                    ("Witness/src/Witness.jl", 15, "binding/unused/global"),
                     ("Witness/src/nested.jl", 1, "call/no-method"),
+                    ("Witness/src/nested.jl", 1, "binding/unused/global"),
+                    ("Witness/src/nested.jl", 3, "binding/unused/global"),
                     ("Witness/src/nested.jl", 4, "definition/abstract-field"),
                     ("Witness/src/inactive.jl", 1, "call/no-method"),
                     ("Witness/src/disconnected.jl", 1, "call/no-method"),
                     ("Witness/src/disconnected.jl", 2, "binding/undef/global"),
                     ("Witness/ext/WitnessTestExt.jl", 6, "call/no-method"),
+                    ("Witness/ext/WitnessTestExt.jl", 6, "binding/unused/global"),
                     ("Witness/ext/helper.jl", 1, "call/no-method"),
+                    ("Witness/ext/helper.jl", 1, "binding/unused/global"),
                     # Analyzed in the extension's module, where `extension_failure` is defined.
                     ("Witness/ext/dormant.jl", 1, "call/no-method"),
                     ("Witness/test/dynamic.jl", 1, "call/no-method"),
@@ -86,10 +94,11 @@
                 @test sort!([relpath(r["entry"], root) for r in limited]) ==
                       ["Witness/src/Witness.jl", "Witness/src/disconnected.jl", "Witness/src/inactive.jl"]
                 @test all(r -> r["timeout"] === 850.0, limited)
-                @test occursin("Witness/src/nested.jl:4:5: hint [definition/abstract-field]",
-                               read(joinpath(result.output, "summary.txt"), String))
+                summary = read(joinpath(result.output, "summary.txt"), String)
+                @test occursin("Witness/src/nested.jl:4:5: hint [definition/abstract-field]", summary)
+                @test occursin("Witness/src/Witness.jl:6:1: info [binding/unused/global]", summary)
                 @test isfile(joinpath(result.output, "plan.toml")) && isfile(joinpath(result.output, "inventory.toml"))
-                # The tool's own threshold: every finding is a warning or hint here.
+                # All findings are below the error threshold.
                 @test JETSweep.exit_code(result.inventory, result.results, String[], :error) == 0
                 @test JETSweep.exit_code(result.inventory, result.results, String[], :none) == 0
             end
@@ -124,7 +133,7 @@
                     [extensions]
                     BrokenTestExt = "Test"
                     """)
-                write(joinpath(root, "Broken", "src", "Broken.jl"), "module Broken\nvalue() = 1\nend\n")
+                write(joinpath(root, "Broken", "src", "Broken.jl"), "module Broken\npublic value\nvalue() = 1\nend\n")
                 write(joinpath(root, "Broken", "ext", "BrokenTestExt.jl"), "module BrokenTestExt\nerror(\"broken extension\")\nend\n")
                 # JET analyzes nothing after a parse error.
                 write(joinpath(root, "unparsable.jl"), "f(x) = x + 1\ny = )\nundefined_thing()\n")
@@ -820,6 +829,8 @@
                 @test sort!([(basename(f.file), f.line, f.code) for f in unit("configs/a/main.jl").findings]) ==
                       [("lib.jl", 4, "field/read/missing"), ("main.jl", 6, "call/no-method")]
                 @test errors("finally.jl") == [20] && [f.line for f in undefined("finally.jl")] == [24]
+                # The script's use of sibling_value is outside the package's analysis.
+                @test only(unit("Sibling/src/Sibling.jl").findings).code == "binding/unused/global"
                 @test status("uses_sibling.jl") === :findings
                 sibling = only(r for (u, r) in zip(result.units, result.results) if endswith(u.entry, "uses_sibling.jl"))
                 @test any(note -> occursin("It adds packages imported without being declared: Sibling.", note), sibling.notes)
@@ -839,7 +850,7 @@
                 helper = "0b0d6c7e-5d5c-4b8e-9f1e-3f1b1ad2c0de"
                 helper_project(deps) = "name = \"Helper\"\nuuid = \"$helper\"\nversion = \"0.1.0\"\n$deps"
                 file("Helper/Project.toml", helper_project(""))
-                file("Helper/src/Helper.jl", "module Helper\nvalue() = 1\nend\n")
+                file("Helper/src/Helper.jl", "module Helper\npublic value\nvalue() = 1\nend\n")
                 file("Dependent/Project.toml", """
                     name = "Dependent"
                     uuid = "7a4f2e61-3c1d-4f0b-8e2a-9d5c6b7a8e10"
@@ -851,7 +862,7 @@
                     [sources]
                     Helper = {path = "../Helper"}
                     """)
-                file("Dependent/src/Dependent.jl", "module Dependent\nusing Helper\nvalue() = Helper.value()\nend\n")
+                file("Dependent/src/Dependent.jl", "module Dependent\nusing Helper\npublic value\nvalue() = Helper.value()\nend\n")
                 # Loading Mutator, whose analysis is the longest and so runs first, after every environment is
                 # prepared, makes Helper import Random, as an edit during the run would.
                 file("Mutator/Project.toml", "name = \"Mutator\"\nuuid = \"c3e9a1b2-6f4d-4e8a-b0c7-1d2e3f4a5b6c\"\nversion = \"0.1.0\"\n")
@@ -862,7 +873,7 @@
                         get(ENV, "MUTATE_HELPER", "") == "1" || return
                         helper = joinpath(@__DIR__, "..", "..", "Helper")
                         write(joinpath(helper, "Project.toml"), $(repr(helper_project("\n[deps]\nRandom = \"9a3f8284-a2c9-5f02-9a11-845980a1fd5c\"\n"))))
-                        write(joinpath(helper, "src", "Helper.jl"), "module Helper\\nusing Random\\nvalue() = 2\\nend\\n")
+                        write(joinpath(helper, "src", "Helper.jl"), "module Helper\\nusing Random\\npublic value\\nvalue() = 2\\nend\\n")
                     end
                     end
                     """)
@@ -891,7 +902,7 @@
                 helper, editor = "4b1e7c2a-93d5-4f60-8a1b-2c3d4e5f6a7b", "5c2f8d3b-a4e6-4071-9b2c-3d4e5f6a7b8c"
                 # Helper and Editor are outside the swept root, as the siblings of a swept repository are.
                 file(joinpath(outside, "Helper", "Project.toml"), project("Helper", helper))
-                file(joinpath(outside, "Helper", "src", "Helper.jl"), "module Helper\nvalue() = 1\nend\n")
+                file(joinpath(outside, "Helper", "src", "Helper.jl"), "module Helper\npublic value\nvalue() = 1\nend\n")
                 # Precompiling Editor, which preparation does after it resolved Helper's dependencies, makes
                 # Helper import Random, as an edit while the environment is prepared would.
                 file(joinpath(outside, "Editor", "Project.toml"), project("Editor", editor))
@@ -900,7 +911,7 @@
                     let helper = joinpath(@__DIR__, "..", "..", "Helper")
                         if ccall(:jl_generating_output, Cint, ()) == 1 && !occursin("Random", read(joinpath(helper, "Project.toml"), String))
                             write(joinpath(helper, "Project.toml"), $(repr(project("Helper", helper, "\n[deps]\nRandom = \"9a3f8284-a2c9-5f02-9a11-845980a1fd5c\"\n"))))
-                            write(joinpath(helper, "src", "Helper.jl"), "module Helper\\nusing Random\\nvalue() = 2\\nend\\n")
+                            write(joinpath(helper, "src", "Helper.jl"), "module Helper\\nusing Random\\npublic value\\nvalue() = 2\\nend\\n")
                         end
                     end
                     end
@@ -914,7 +925,7 @@
                     Editor = {path = "../../outside/Editor"}
                     Helper = {path = "../../outside/Helper"}
                     """))
-                file(joinpath(root, "Dependent", "src", "Dependent.jl"), "module Dependent\nusing Helper\nvalue() = Helper.value()\nend\n")
+                file(joinpath(root, "Dependent", "src", "Dependent.jl"), "module Dependent\nusing Helper\npublic value\nvalue() = Helper.value()\nend\n")
                 # Loading Recover or Crasher the first time writes its preferences and fails; Crasher then exits
                 # without a result.
                 for (name, uuid, again) in (("Recover", "7e4b0f5d-c6a8-4293-9d4e-5f6a7b8c9d0e", "return"),

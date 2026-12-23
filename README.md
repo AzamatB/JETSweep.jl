@@ -15,7 +15,7 @@ code and so on — and says plainly which analyses could not complete, and why.
 
 ## Install
 
-JETSweep requires Julia 1.13.5 or later. It uses JETLS 2026.12.16, pinned to that release's commit
+JETSweep requires Julia 1.13.5 or later. It uses JETLS 2026.12.18, pinned to that release's commit
 because the analysis entry points it drives are internal to JETLS, and JETLS's Revise-based
 package analysis, which only its development mode enables, on the Revise JETLS vendors.
 
@@ -275,8 +275,12 @@ such as concretization patterns, of the one nearest at or above its entry, or wi
 so it sets `full_analysis.auto_instantiate = "never"`; it keeps diagnostics enabled for all
 files, and defaults `full_analysis.concretization_timeout` as `--timeout` describes.
 
-Reports use [JETLS's current diagnostic codes](https://github.com/aviatesk/JETLS.jl/releases/tag/2026-12-16).
-When upgrading from JETSweep 0.7.3, review patterns that match codes. For example,
+JETSweep 0.7.5 adds [JETLS's `binding/unused/global` diagnostic](https://github.com/aviatesk/JETLS.jl/releases/tag/2026-12-18).
+It reports globals defined in a package but unused within the analyzed source. Names declared
+with `public` or `export` count as used. A binding used only by tests can still be reported.
+
+When upgrading from JETSweep 0.7.3, review patterns that match
+[renamed codes](https://github.com/aviatesk/JETLS.jl/releases/tag/2026-12-16). For example,
 `inference/method-error` now covers three codes, `call/no-method`, `call/ambiguous-method`
 and `call/keyword/unsupported`.
 
