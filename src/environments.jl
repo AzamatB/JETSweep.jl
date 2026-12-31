@@ -551,19 +551,15 @@ end
 
 const _JETLS = UUID("a3b70258-0602-4ee2-b5a6-54c2470400db")
 const _JETLSCORE = UUID("8d6afe4c-923b-5912-b63d-b990009c9e74")
+const _REVISE = UUID("295af30f-e4ad-537b-8983-00126c2a3abe")
 const _TESTRUNNER = UUID("65a77010-ae58-5cc9-8243-71cff1cf0f92")
 
 """
-Make Revise a dependency of JETLSCore, which loads it for its Revise-based package analysis
-(`JETLS_DEV_MODE`): the Revise JETLS vendors, which JET loads too. JETLS releases leave Revise
-out of JETLSCore's dependencies, since they never enable that mode themselves, so JETSweep
-supplies it.
+JETLSCore loads Revise for package analysis in development mode. Releases omit that
+dependency, so give the prepared JETLSCore access to JETSweep's Revise.
 """
 function _supply_revise!(manifest)
-    core, jetls = get(manifest, _JETLSCORE, nothing), get(manifest, _JETLS, nothing)
-    (core === nothing || jetls === nothing) && return manifest
-    revise = get(jetls.deps, "Revise", nothing)
-    revise === nothing || (core.deps["Revise"] = revise)
+    manifest[_JETLSCORE].deps["Revise"] = _REVISE
     return manifest
 end
 
@@ -601,7 +597,7 @@ pins: when a pull moves JETSweep's JETLS pin, `Pkg.resolve` keeps them where the
 """
 function _require_tool()
     tool = Pkg.Types.EnvCache(tool_project())
-    pending, seen = [_JETLS, _TESTRUNNER], Set{UUID}()
+    pending, seen = [_JETLS, _REVISE, _TESTRUNNER], Set{UUID}()
     installed = true
     while installed && !isempty(pending)
         uuid = pop!(pending)
@@ -635,17 +631,18 @@ function _add_tool!(project::Dict, preferences::Dict, manifest)
     end
     mergewith!((a, _) -> a, manifest.registries, deepcopy(tool.manifest.registries))
     sources = get!(project, "sources", Dict{String,Dict{String,String}}())
-    for uuid in (_JETLS, _TESTRUNNER)
+    for uuid in (_JETLS, _REVISE, _TESTRUNNER)
         entry = tool.manifest[uuid]
         name = entry.name::String
         _merge_dep!(project["deps"], name, uuid)
         source = _entry_source(entry, tool.manifest_file)
         source === nothing || haskey(sources, name) || (sources[name] = source)
     end
+    _merge_compat!(get!(project, "compat", Dict{String,String}()), "Revise", "=$(tool.manifest[_REVISE].version)")
     get!(project, "extras", Dict{String,String}())["JETLSCore"] = string(_JETLSCORE)
     preferences["JETLSCore"] = merge(get(preferences, "JETLSCore", Dict{String,Any}()), Dict("JETLS_DEV_MODE" => true))
     # Pkg applies root compat bounds by name, which would also constrain JETLS's privately
-    # vendored namesakes, such as its own JET and Revise. Check those bounds after resolution
+    # vendored namesakes, such as its own JET and Preferences. Check those bounds after resolution
     # instead.
     named = merge(project["deps"], get(project, "extras", Dict{String,String}()))
     compat = get(project, "compat", Dict{String,String}())

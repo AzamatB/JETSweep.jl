@@ -15,9 +15,10 @@ code and so on — and says plainly which analyses could not complete, and why.
 
 ## Install
 
-JETSweep requires Julia 1.13.5 or later. It uses JETLS 2026.12.18, pinned to that release's commit
-because the analysis entry points it drives are internal to JETLS, and JETLS's Revise-based
-package analysis, which only its development mode enables, on the Revise JETLS vendors.
+JETSweep requires Julia 1.13.6 or later. It pins JETLS 2026.12.29 to that release's commit
+because it uses internal analysis entry points. For package analysis it enables JETLS's
+development mode and supplies Revise 3.18.1, which JETLS no longer bundles. Projects that
+depend on Revise must allow this version.
 
 ```julia
 using Pkg
